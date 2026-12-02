@@ -45,6 +45,18 @@
 #define HANDLER_ZKE_UNLOCK_STATE_UNLOCKING 1
 #define HANDLER_ZKE_LOCK_STATE_OFF 0
 #define HANDLER_ZKE_LOCK_STATE_LOCKING 1
+#define HANDLER_ZKE_MIRROR_STEP_IDLE 0
+#define HANDLER_ZKE_MIRROR_STEP_FOLD_BT 1
+#define HANDLER_ZKE_MIRROR_STEP_UNFOLD_BT 2
+#define HANDLER_ZKE_MIRROR_ACTION_NONE 0
+#define HANDLER_ZKE_MIRROR_ACTION_FOLD 1
+#define HANDLER_ZKE_MIRROR_ACTION_UNFOLD 2
+#define HANDLER_INT_MIRROR_STEP 350
+#define HANDLER_MIRROR_DEBOUNCE_MS 2000
+#define HANDLER_REMOTE_KEY_HOLD_MS 1000
+#define HANDLER_INT_SEAT_COMFORT 1000
+#define HANDLER_SEAT_RETURN_DELAY_S 10
+#define HANDLER_SEAT_DEBOUNCE_MS 1500
 #define HANDLER_INT_BC127_STATE 1000
 #define HANDLER_INT_CDC_ANOUNCE 1000
 #define HANDLER_INT_CDC_STATUS 500
@@ -89,6 +101,7 @@
 #define HANDLER_MFL_STATUS_SPEAK_HOLD 1
 #define HANDLER_POWER_OFF 0
 #define HANDLER_POWER_ON 1
+#define HANDLER_POWER_OFF_HOLD_TICKS 6
 #define HANDLER_POWER_TIMEOUT_MILLIS 61000
 #define HANDLER_KL99_RAD_TIMEOUT_MILLIS 60000
 #define HANDLER_TEL_MODE_AUDIO 0
@@ -116,6 +129,14 @@ typedef struct HandlerBodyModuleStatus_t {
     uint8_t doorsLocked: 1;
     uint8_t unlockState: 1;
     uint8_t lockState: 1;
+    uint8_t mirrorStep: 2;
+    uint8_t mirrorsFolded: 1;
+    uint8_t lastMirrorAction: 2;
+    uint8_t lastRemoteKeyAction: 4;
+    uint8_t driverDoorOpen: 1;
+    uint8_t seatExitArmed: 1;
+    uint8_t seatUnlockPending: 1;
+    uint8_t seatDelayM3: 1;
 } HandlerBodyModuleStatus_t;
 
 /**
@@ -162,18 +183,27 @@ typedef struct HandlerContext_t {
     HandlerBodyModuleStatus_t gmState;
     HandlerLightControlStatus_t lmState;
     uint8_t powerStatus;
+    uint8_t powerOffTicks;
     uint8_t scanIntervals;
     uint8_t deviceScanTimerId;
     uint8_t tcuStateChangeTimerId;
     uint8_t lightingStateTimerId;
     uint8_t avrcpRegisterStatusNotifierTimerId;
     uint8_t bm83PowerStateTimerId;
+    uint8_t mirrorStepTimerId;
+    uint8_t seatTimerId;
+    uint8_t seatReturnTicks;
+    uint8_t seatLastPos;
+    uint16_t vehicleSpeed;
     uint32_t cdChangerLastPoll;
     uint32_t cdChangerLastStatus;
     uint32_t gearLastStatus;
     uint32_t lmLastIOStatus;
     uint32_t lmLastStatusSet;
     uint32_t radLastMessage;
+    uint32_t mirrorLastAction;
+    uint32_t gmLastRemoteKeyTime;
+    uint32_t seatLastAction;
 } HandlerContext_t;
 
 uint8_t HandlerGetTelMode(HandlerContext_t *);

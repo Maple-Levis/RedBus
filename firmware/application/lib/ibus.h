@@ -147,10 +147,19 @@
 
 #define IBUS_CMD_EWS_IMMOBILISER_STATUS 0x74
 
+#define IBUS_CMD_GM_DOORS_FLAPS_STATUS_REQ 0x79
 #define IBUS_CMD_GM_DOORS_FLAPS_STATUS_RESP 0x7A
 #define IBUS_CMD_GM_REMOTE_KEY_ENTRY 0x72
 #define IBUS_GM_REMOTE_KEY_UNLOCK 0x02
 #define IBUS_GM_REMOTE_KEY_LOCK 0x01
+#define IBUS_CMD_ZKE3_SUBMODULE_PM_FT 0x01
+#define IBUS_CMD_ZKE3_SUBMODULE_PM_BT 0x02
+#define IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD 0x30
+#define IBUS_CMD_ZKE3_JOB_MIRROR_FOLD 0x31
+#define IBUS_CMD_SM_JOB_MEMORY_RECALL 0x02
+#define IBUS_SM_MEMORY_POS_1 0x01
+#define IBUS_SM_MEMORY_POS_2 0x02
+#define IBUS_SM_MEMORY_POS_3 0x04
 #define IBUS_CMD_ZKE3_GM1_JOB_CENTRAL_LOCK 0x0B
 #define IBUS_CMD_ZKE3_GM5_JOB_CENTRAL_LOCK 0x14
 #define IBUS_CMD_ZKE3_GM5_JOB_LOCK_HIGH 0x40
@@ -804,6 +813,9 @@ void IBusCommandGMDoorLockLow(IBus_t *);
 void IBusCommandGMDoorUnlockAll(IBus_t *);
 void IBusCommandGMDoorLockAll(IBus_t *);
 void IBusCommandGMDoorLockDriver(IBus_t *);
+void IBusCommandGMGetDoorsFlapsStatus(IBus_t *);
+void IBusCommandGMMirrorControl(IBus_t *, uint8_t, uint8_t);
+void IBusCommandSMRecallMemory(IBus_t *, uint8_t);
 void IBusCommandGTBMBTControl(IBus_t *, uint8_t);
 void IBusCommandGTUpdate(IBus_t *, uint8_t);
 void IBusCommandGTWriteBusinessNavTitle(IBus_t *, char *);

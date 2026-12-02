@@ -103,6 +103,12 @@ static char *LOCALE_LANG_ENGLISH[] = {
     "Home Lts.: Welc",
     "Home Lts.: Fol.",
     "Home Lts.: Both",
+    "Mirrors: Off",
+    "Mirrors: On",
+    "Seat M1/3: Off",
+    "Seat M1/3: On",
+    "Next Page >",
+    "< Prev Page",
 };
 
 static char *LOCALE_LANG_FRENCH[] = {
@@ -201,6 +207,12 @@ static char *LOCALE_LANG_FRENCH[] = {
     "Feux M.: Bienve",
     "Feux M.: Suivi",
     "Feux M.: Les 2",
+    "R\xE9""tros: Non",
+    "R\xE9""tros: Oui",
+    "Si\xE8""ge M1/3:Non",
+    "Si\xE8""ge M1/3:Oui",
+    "Page suiv. >",
+    "< Page pr\xE9""c.",
 };
 
 static char *LOCALE_LANG_ITALIAN[] = {
@@ -299,6 +311,12 @@ static char *LOCALE_LANG_ITALIAN[] = {
     "Luci C.: Benve",
     "Luci C.: Seg.",
     "Luci C.: Entram",
+    "Specchi: No",
+    "Specchi: S\xEC",
+    "Sedile M1/3:No",
+    "Sedile M1/3:S\xEC",
+    "Pag. succ. >",
+    "< Pag. prec.",
 };
 
 static char *LOCALE_LANG_DUTCH[] = {
@@ -397,6 +415,12 @@ static char *LOCALE_LANG_DUTCH[] = {
     "Thuisl.: Welk.",
     "Thuisl.: Volg.",
     "Thuisl.: Beide",
+    "Spiegels: Uit",
+    "Spiegels: Aan",
+    "Stoel M1/3:Uit",
+    "Stoel M1/3:Aan",
+    "Volgende >",
+    "< Vorige",
 };
 
 static char *LOCALE_LANG_ESTONIAN[] = {
@@ -495,6 +519,12 @@ static char *LOCALE_LANG_ESTONIAN[] = {
     "Kodutuled: Terv",
     "Kodutuled: J\xE4rg",
     "Kodutuled: M\xF5l.",
+    "Peeglid: V\xE4lj",
+    "Peeglid: Sees",
+    "Iste M1/3:V\xE4lj",
+    "Iste M1/3:Sees",
+    "J\xE4rgmine >",
+    "< Eelmine",
 };
 
 static char LOCALE_LANG_RUSSIAN[][24] = {
@@ -593,6 +623,12 @@ static char LOCALE_LANG_RUSSIAN[][24] = {
     "Home Lts.: Welc",
     "Home Lts.: Fol.",
     "Home Lts.: Both",
+    "Mirrors: Off",
+    "Mirrors: On",
+    "Seat M1/3: Off",
+    "Seat M1/3: On",
+    "Next Page >",
+    "< Prev Page",
 };
 
 static char *LOCALE_LANG_GERMAN[] = {
@@ -691,6 +727,12 @@ static char *LOCALE_LANG_GERMAN[] = {
     "Heim Lt.: Begr\xFC",
     "Heim Lt.: Folg.",
     "Heim Lt.: Beide",
+    "Spiegel: Aus",
+    "Spiegel: Ein",
+    "Sitz M1/3: Aus",
+    "Sitz M1/3: Ein",
+    "N\xE4""chste >",
+    "< Vorherige",
 };
 
 static char *LOCALE_LANG_SPANISH[] = {
@@ -789,6 +831,12 @@ static char *LOCALE_LANG_SPANISH[] = {
     "Luces H.: Bien.",
     "Luces H.: Seg.",
     "Luces H.: Ambos",
+    "Espejos: Apg.",
+    "Espejos: Enc.",
+    "Asiento: Apg.",
+    "Asiento: Enc.",
+    "Siguiente >",
+    "< Anterior",
 };
 
 static char *LOCALE_LANG_POLISH[] = {
@@ -887,6 +935,12 @@ static char *LOCALE_LANG_POLISH[] = {
     "Sw. dom.: Pow.",
     "Sw. dom.: Odpr.",
     "Sw. dom.: Oba",
+    "Lusterka: Wyl.",
+    "Lusterka: Wl.",
+    "Fotel: Wyl.",
+    "Fotel: Wl.",
+    "Nastepna >",
+    "< Poprzednia",
 };
 
 /**

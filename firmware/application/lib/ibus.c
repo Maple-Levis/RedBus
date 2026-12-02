@@ -2288,6 +2288,72 @@ void IBusCommandGMDoorLockDriver(IBus_t *ibus)
 }
 
 /**
+ * IBusCommandGMGetDoorsFlapsStatus()
+ *     Description:
+ *        Request current doors and central locking status from the GM
+ *     Params:
+ *         IBus_t *ibus - The pointer to the IBus_t object
+ *     Returns:
+ *         void
+ */
+void IBusCommandGMGetDoorsFlapsStatus(IBus_t *ibus)
+{
+    uint8_t msg[] = {
+        IBUS_CMD_GM_DOORS_FLAPS_STATUS_REQ
+    };
+    IBusSendCommand(ibus, IBUS_DEVICE_CDC, IBUS_DEVICE_GM, msg, sizeof(msg));
+}
+
+/**
+ * IBusCommandGMMirrorControl()
+ *     Description:
+ *        Issue a diagnostic message to ZKE3 (E38/E39/E52/E53) to fold or
+ *        unfold a power-folding mirror via PM-FT (0x01) or PM-BT (0x02)
+ *     Params:
+ *         IBus_t *ibus - The pointer to the IBus_t object
+ *         uint8_t subModule - IBUS_CMD_ZKE3_SUBMODULE_PM_FT or PM_BT
+ *         uint8_t action - IBUS_CMD_ZKE3_JOB_MIRROR_FOLD or UNFOLD
+ *     Returns:
+ *         void
+ */
+void IBusCommandGMMirrorControl(IBus_t *ibus, uint8_t subModule, uint8_t action)
+{
+    if (ibus->vehicleType == IBUS_VEHICLE_TYPE_E38_E39_E52_E53) {
+        uint8_t msg[] = {
+            IBUS_CMD_DIA_JOB_REQUEST,
+            subModule,
+            action,
+            0x01
+        };
+        IBusSendCommand(ibus, IBUS_DEVICE_DIA, IBUS_DEVICE_GM, msg, sizeof(msg));
+    }
+}
+
+/**
+ * IBusCommandSMRecallMemory()
+ *     Description:
+ *        Issue a diagnostic message to Seat Memory (SM0, 0x72) to recall a
+ *        stored seat memory position (M1=0x01, M2=0x02, M3=0x04)
+ *     Params:
+ *         IBus_t *ibus - The pointer to the IBus_t object
+ *         uint8_t position - IBUS_SM_MEMORY_POS_1 / POS_2 / POS_3
+ *     Returns:
+ *         void
+ */
+void IBusCommandSMRecallMemory(IBus_t *ibus, uint8_t position)
+{
+    if (ibus->vehicleType == IBUS_VEHICLE_TYPE_E38_E39_E52_E53) {
+        uint8_t msg[] = {
+            IBUS_CMD_DIA_JOB_REQUEST,
+            IBUS_CMD_SM_JOB_MEMORY_RECALL,
+            position,
+            0x00
+        };
+        IBusSendCommand(ibus, IBUS_DEVICE_DIA, IBUS_DEVICE_SM0, msg, sizeof(msg));
+    }
+}
+
+/**
  * IBusCommandGTBMBTControl()
  *     Description:
  *        Issue a diagnostic message to set the monitor status

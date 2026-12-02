@@ -866,6 +866,28 @@ void CLIProcess()
                         } else {
                             cmdSuccess = 0;
                         }
+                    } else if (UtilsStricmp(msgBuf[2], "MIRRORS") == 0) {
+                        if (UtilsStricmp(msgBuf[3], "ON") == 0) {
+                            ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS, CONFIG_SETTING_ON);
+                        } else if (UtilsStricmp(msgBuf[3], "OFF") == 0) {
+                            ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS, CONFIG_SETTING_OFF);
+                            ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE, CONFIG_SETTING_OFF);
+                        } else {
+                            cmdSuccess = 0;
+                        }
+#ifdef ENABLE_COMFORT_SEAT
+                    } else if (UtilsStricmp(msgBuf[2], "SEAT") == 0) {
+                        if (UtilsStricmp(msgBuf[3], "ON") == 0) {
+                            ConfigSetSetting(CONFIG_SETTING_COMFORT_SEAT, CONFIG_SETTING_ON);
+                        } else if (UtilsStricmp(msgBuf[3], "OFF") == 0) {
+                            ConfigSetSetting(CONFIG_SETTING_COMFORT_SEAT, CONFIG_SETTING_OFF);
+                            ConfigSetSetting(CONFIG_SETTING_COMFORT_SEAT_STATE, CONFIG_SETTING_OFF);
+                        } else {
+                            cmdSuccess = 0;
+                        }
+#endif
+                    } else {
+                        cmdSuccess = 0;
                     }
                 } else if (UtilsStricmp(msgBuf[1], "DAC") == 0) {
                     if (UtilsStricmp(msgBuf[2], "GAIN") == 0) {
@@ -1083,14 +1105,43 @@ void CLIProcess()
                 ConfigSetSetting(CONFIG_SETTING_MIC_BIAS, CONFIG_SETTING_ON);
                 ConfigSetSetting(CONFIG_SETTING_MIC_GAIN, micGain);
             } else if (UtilsStricmp(msgBuf[0], "TEST") == 0) {
-                uint8_t buffer = 0x00;
-                I2CRead(0x4C, 0x76, &buffer);
-                if (buffer == 0x85) {
-                    CLIWrite("DAC: OK\r\n");
+                if (delimCount >= 3 && UtilsStricmp(msgBuf[1], "MIRROR") == 0) {
+                    if (UtilsStricmp(msgBuf[2], "FOLD") == 0) {
+                        IBusCommandGMMirrorControl(cli.ibus, IBUS_CMD_ZKE3_SUBMODULE_PM_FT, IBUS_CMD_ZKE3_JOB_MIRROR_FOLD);
+                        IBusCommandGMMirrorControl(cli.ibus, IBUS_CMD_ZKE3_SUBMODULE_PM_BT, IBUS_CMD_ZKE3_JOB_MIRROR_FOLD);
+                        CLIWrite("Sent ZKE3 Mirror FOLD (PM-FT + PM-BT)\r\n");
+                    } else if (UtilsStricmp(msgBuf[2], "UNFOLD") == 0) {
+                        IBusCommandGMMirrorControl(cli.ibus, IBUS_CMD_ZKE3_SUBMODULE_PM_FT, IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD);
+                        IBusCommandGMMirrorControl(cli.ibus, IBUS_CMD_ZKE3_SUBMODULE_PM_BT, IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD);
+                        CLIWrite("Sent ZKE3 Mirror UNFOLD (PM-FT + PM-BT)\r\n");
+                    } else {
+                        cmdSuccess = 0;
+                    }
+#ifdef ENABLE_COMFORT_SEAT
+                } else if (delimCount >= 3 && UtilsStricmp(msgBuf[1], "SEAT") == 0) {
+                    if (UtilsStricmp(msgBuf[2], "M1") == 0) {
+                        IBusCommandSMRecallMemory(cli.ibus, IBUS_SM_MEMORY_POS_1);
+                        CLIWrite("Sent SM0 Recall Memory 1 (3F 06 72 0C 02 01 00)\r\n");
+                    } else if (UtilsStricmp(msgBuf[2], "M2") == 0) {
+                        IBusCommandSMRecallMemory(cli.ibus, IBUS_SM_MEMORY_POS_2);
+                        CLIWrite("Sent SM0 Recall Memory 2 (3F 06 72 0C 02 02 00)\r\n");
+                    } else if (UtilsStricmp(msgBuf[2], "M3") == 0) {
+                        IBusCommandSMRecallMemory(cli.ibus, IBUS_SM_MEMORY_POS_3);
+                        CLIWrite("Sent SM0 Recall Memory 3 (3F 06 72 0C 02 04 00)\r\n");
+                    } else {
+                        cmdSuccess = 0;
+                    }
+#endif
                 } else {
-                    CLIWrite("DAC: FAIL\r\n");
+                    uint8_t buffer = 0x00;
+                    I2CRead(0x4C, 0x76, &buffer);
+                    if (buffer == 0x85) {
+                        CLIWrite("DAC: OK\r\n");
+                    } else {
+                        CLIWrite("DAC: FAIL\r\n");
+                    }
+                    BM83CommandReadLocalBDAddress(cli.bt);
                 }
-                BM83CommandReadLocalBDAddress(cli.bt);
             } else if (UtilsStricmp(msgBuf[0], "VERSION") == 0) {
                 char version[9] = {0};
                 ConfigGetFirmwareVersionString(version);
@@ -1139,6 +1190,14 @@ void CLIProcess()
                 CLIWrite("    SET COMFORT BLINKERS x - Set the comfort blinkers between 1 and 8\r\n");
                 CLIWrite("    SET COMFORT LOCK x - Lock the car at the given KM/h. 10, 20 or OFF\r\n");
                 CLIWrite("    SET COMFORT UNLOCK x - Unlock the car at the given ignition position. POS0, POS1 or OFF\r\n");
+                CLIWrite("    SET COMFORT MIRRORS ON/OFF - Auto fold/unfold E39 mirrors on remote lock/unlock\r\n");
+#ifdef ENABLE_COMFORT_SEAT
+                CLIWrite("    SET COMFORT SEAT ON/OFF - E39 Easy Seat Entry/Exit (M3/M1)\r\n");
+#endif
+                CLIWrite("    TEST MIRROR FOLD/UNFOLD - Test ZKE3 power-folding mirrors\r\n");
+#ifdef ENABLE_COMFORT_SEAT
+                CLIWrite("    TEST SEAT M1/M2/M3 - Test SM0 seat memory recall\r\n");
+#endif
                 CLIWrite("    SET DAC GAIN xx - Set the PCM5122 gain from 0x00 - 0xCF (higher is lower)\r\n");
                 CLIWrite("    SET DSP INPUT ANALOG/DIGITAL/DEFAULT - Set the CD Changer DSP input\r\n");
                 CLIWrite("    SET IGN ON/OFF/ALWAYSON - Send the ignition status message or configure the BlueBus to assume the ignition is always on\r\n");

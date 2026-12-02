@@ -191,6 +191,18 @@ void HandlerIBusInit(HandlerContext_t *context)
         context,
         HANDLER_INT_LIGHTING_STATE
     );
+    context->mirrorStepTimerId = TimerRegisterScheduledTask(
+        &HandlerTimerIBusMirrorStep,
+        context,
+        HANDLER_INT_MIRROR_STEP
+    );
+#ifdef ENABLE_COMFORT_SEAT
+    context->seatTimerId = TimerRegisterScheduledTask(
+        &HandlerTimerIBusSeatComfort,
+        context,
+        HANDLER_INT_SEAT_COMFORT
+    );
+#endif
     if (ConfigGetSetting(CONFIG_SETTING_IGN_ALWAYS_ON) == CONFIG_SETTING_ON) {
         IBusSetInternalIgnitionStatus(context->ibus, IBUS_IGNITION_KL15);
     }
@@ -651,8 +663,169 @@ void HandlerIBusFirstMessageReceived(void *ctx, uint8_t *pkt)
     HandlerContext_t *context = (HandlerContext_t *) ctx;
     if (context->ibusModulePingState == HANDLER_IBUS_MODULE_PING_STATE_OFF) {
         IBusCommandCDCAnnounce(context->ibus);
+        if (
+            context->ibus->vehicleType == IBUS_VEHICLE_TYPE_E38_E39_E52_E53 &&
+            (
+                (
+                    ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON &&
+                    context->gmState.mirrorsFolded == 1
+                )
+#ifdef ENABLE_COMFORT_SEAT
+                || (
+                    ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON &&
+                    context->gmState.seatUnlockPending == 1
+                )
+#endif
+            )
+        ) {
+            IBusCommandGMGetDoorsFlapsStatus(context->ibus);
+        }
         context->ibusModulePingState = HANDLER_IBUS_MODULE_PING_STATE_READY;
     }
+}
+
+#ifdef ENABLE_COMFORT_SEAT
+/**
+ * HandlerIBusSMTrigger()
+ *     Description:
+ *         Recall an E38/E39/E52/E53 Seat Memory slot (M1 or M3) with safety interlocks.
+ *         M3 (comfort exit/entry) strictly requires ignition OFF and speed == 0.
+ *         M1 (return to driving position) strictly requires speed == 0.
+ *     Params:
+ *         HandlerContext_t *context - The handler context
+ *         uint8_t position - IBUS_SM_MEMORY_POS_1 or IBUS_SM_MEMORY_POS_3
+ *         uint8_t ignStatus - Current ignition status
+ *     Returns:
+ *         uint8_t - 1 if sent, 0 if blocked or debounced
+ */
+static uint8_t HandlerIBusSMTrigger(
+    HandlerContext_t *context,
+    uint8_t position,
+    uint8_t ignStatus
+) {
+    if (context->ibus->vehicleType != IBUS_VEHICLE_TYPE_E38_E39_E52_E53) {
+        return 0;
+    }
+    if (context->vehicleSpeed > 0) {
+        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat recall blocked (moving)");
+        return 0;
+    }
+    if (position == IBUS_SM_MEMORY_POS_3 && ignStatus != IBUS_IGNITION_OFF) {
+        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat M3 blocked (ign on)");
+        return 0;
+    }
+    uint32_t now = TimerGetMillis();
+    if (
+        position == context->seatLastPos &&
+        context->seatLastAction != 0 &&
+        (now - context->seatLastAction) < HANDLER_SEAT_DEBOUNCE_MS
+    ) {
+        return 0;
+    }
+    context->seatLastPos = position;
+    context->seatLastAction = now;
+    if (position == IBUS_SM_MEMORY_POS_3) {
+        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat Recall M3");
+    } else if (position == IBUS_SM_MEMORY_POS_1) {
+        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat Recall M1");
+    }
+    IBusCommandSMRecallMemory(context->ibus, position);
+    return 1;
+}
+
+/**
+ * HandlerIBusSeatStartUnlockSequence()
+ *     Description:
+ *         On remote unlock: recall M3 (comfort entry), then recall M1 after 10s.
+ *         If auto-folding mirrors are also active, delay M3 by 1s so P-Bus traffic
+ *         from GM3->PM-FT/PM-BT completes cleanly before GM3->SM0.
+ *     Params:
+ *         HandlerContext_t *context - The handler context
+ *     Returns:
+ *         void
+ */
+static void HandlerIBusSeatStartUnlockSequence(HandlerContext_t *context)
+{
+    if (
+        context->ibus->vehicleType != IBUS_VEHICLE_TYPE_E38_E39_E52_E53 ||
+        context->ibus->ignitionStatus != IBUS_IGNITION_OFF ||
+        context->vehicleSpeed > 0
+    ) {
+        return;
+    }
+    context->gmState.seatExitArmed = 0;
+    if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON) {
+        context->gmState.seatDelayM3 = 1;
+    } else {
+        context->gmState.seatDelayM3 = 0;
+        HandlerIBusSMTrigger(context, IBUS_SM_MEMORY_POS_3, context->ibus->ignitionStatus);
+    }
+    context->seatReturnTicks = HANDLER_SEAT_RETURN_DELAY_S;
+    TimerResetScheduledTask(context->seatTimerId);
+}
+#endif
+
+/**
+ * HandlerIBusGMMirrorTrigger()
+ *     Description:
+ *         Trigger E38/E39/E52/E53 ZKE3 power-folding mirror action.
+ *         Sends driver door module (PM-FT) command immediately and schedules
+ *         passenger door module (PM-BT) command after HANDLER_INT_MIRROR_STEP.
+ *         Safety interlocks strictly block FOLD unless ignition is OFF and speed is 0.
+ *     Params:
+ *         HandlerContext_t *context - The handler context
+ *         uint8_t action - IBUS_CMD_ZKE3_JOB_MIRROR_FOLD or UNFOLD
+ *     Returns:
+ *         void
+ */
+static void HandlerIBusGMMirrorTrigger(HandlerContext_t *context, uint8_t action)
+{
+    if (context->ibus->vehicleType != IBUS_VEHICLE_TYPE_E38_E39_E52_E53) {
+        return;
+    }
+    uint8_t actionCode = (action == IBUS_CMD_ZKE3_JOB_MIRROR_FOLD)
+        ? HANDLER_ZKE_MIRROR_ACTION_FOLD
+        : HANDLER_ZKE_MIRROR_ACTION_UNFOLD;
+    if (actionCode == HANDLER_ZKE_MIRROR_ACTION_FOLD) {
+        if (
+            context->ibus->ignitionStatus != IBUS_IGNITION_OFF ||
+            context->vehicleSpeed > 0
+        ) {
+            LogInfo(LOG_SOURCE_SYSTEM, "Handler: Mirror fold blocked (unsafe state)");
+            return;
+        }
+    }
+    uint32_t now = TimerGetMillis();
+    if (
+        actionCode == context->gmState.lastMirrorAction &&
+        context->mirrorLastAction != 0 &&
+        (now - context->mirrorLastAction) < HANDLER_MIRROR_DEBOUNCE_MS
+    ) {
+        return;
+    }
+    context->gmState.lastMirrorAction = actionCode;
+    context->mirrorLastAction = now;
+    IBusCommandGMMirrorControl(
+        context->ibus,
+        IBUS_CMD_ZKE3_SUBMODULE_PM_FT,
+        action
+    );
+    if (actionCode == HANDLER_ZKE_MIRROR_ACTION_FOLD) {
+        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Mirrors Fold");
+        context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_FOLD_BT;
+        context->gmState.mirrorsFolded = 1;
+        if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE) != CONFIG_SETTING_ON) {
+            ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE, CONFIG_SETTING_ON);
+        }
+    } else {
+        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Mirrors Unfold");
+        context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_UNFOLD_BT;
+        context->gmState.mirrorsFolded = 0;
+        if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE) != CONFIG_SETTING_OFF) {
+            ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE, CONFIG_SETTING_OFF);
+        }
+    }
+    TimerResetScheduledTask(context->mirrorStepTimerId);
 }
 
 /**
@@ -731,6 +904,22 @@ void HandlerIBusGMRemoteKeyEntry(void *ctx, uint8_t *pkt)
     HandlerContext_t *context = (HandlerContext_t *) ctx;
     uint8_t homeLights = ConfigGetSetting(CONFIG_SETTING_COMFORT_HOME_LIGHTS);
     uint8_t keyAction = (pkt[IBUS_PKT_DB1] >> 4) & 0x0F;
+    uint32_t now = TimerGetMillis();
+    uint8_t isFreshPress = 0;
+    if (keyAction == 0x00) {
+        context->gmState.lastRemoteKeyAction = 0x00;
+    } else if (
+        keyAction == context->gmState.lastRemoteKeyAction &&
+        context->gmLastRemoteKeyTime != 0 &&
+        (now - context->gmLastRemoteKeyTime) < HANDLER_REMOTE_KEY_HOLD_MS
+    ) {
+        // Button is being held (e.g. comfort windows close/open)
+        context->gmLastRemoteKeyTime = now;
+    } else {
+        context->gmState.lastRemoteKeyAction = keyAction;
+        context->gmLastRemoteKeyTime = now;
+        isFreshPress = 1;
+    }
     if (
         keyAction == IBUS_GM_REMOTE_KEY_UNLOCK &&
         context->ibus->ignitionStatus == IBUS_IGNITION_OFF &&
@@ -741,6 +930,46 @@ void HandlerIBusGMRemoteKeyEntry(void *ctx, uint8_t *pkt)
     ) {
         LogInfo(LOG_SOURCE_SYSTEM, "Handler: WHL: On");
         HandlerIBusLMActivateBulbs(context, HANDLER_LM_EVENT_HOME_WELCOME);
+    }
+    if (
+        isFreshPress == 1 &&
+        context->ibus->ignitionStatus == IBUS_IGNITION_OFF
+    ) {
+        if (keyAction == IBUS_GM_REMOTE_KEY_LOCK) {
+            // Cancel any pending unlock->M1 countdown if user locks the car
+            context->gmState.seatDelayM3 = 0;
+            context->seatReturnTicks = 0;
+            if (
+                ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON &&
+                context->vehicleSpeed == 0
+            ) {
+                HandlerIBusGMMirrorTrigger(context, IBUS_CMD_ZKE3_JOB_MIRROR_FOLD);
+            }
+#ifdef ENABLE_COMFORT_SEAT
+            if (ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON) {
+                context->gmState.seatUnlockPending = 1;
+                if (ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT_STATE) != CONFIG_SETTING_ON) {
+                    ConfigSetSetting(CONFIG_SETTING_COMFORT_SEAT_STATE, CONFIG_SETTING_ON);
+                }
+            }
+#endif
+        } else if (keyAction == IBUS_GM_REMOTE_KEY_UNLOCK) {
+            if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON) {
+                HandlerIBusGMMirrorTrigger(context, IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD);
+            }
+#ifdef ENABLE_COMFORT_SEAT
+            if (
+                ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON &&
+                context->vehicleSpeed == 0
+            ) {
+                context->gmState.seatUnlockPending = 0;
+                if (ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT_STATE) != CONFIG_SETTING_OFF) {
+                    ConfigSetSetting(CONFIG_SETTING_COMFORT_SEAT_STATE, CONFIG_SETTING_OFF);
+                }
+                HandlerIBusSeatStartUnlockSequence(context);
+            }
+#endif
+        }
     }
 }
 
@@ -772,7 +1001,50 @@ void HandlerIBusGMDoorsFlapsStatusResponse(void *ctx, uint8_t *pkt)
     } else {
         LogInfo(LOG_SOURCE_SYSTEM, "Handler: Central Locks unlocked");
         context->gmState.doorsLocked = 0;
+        if (
+            ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON &&
+            context->gmState.mirrorsFolded == 1
+        ) {
+            HandlerIBusGMMirrorTrigger(context, IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD);
+        }
+#ifdef ENABLE_COMFORT_SEAT
+        if (
+            ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON &&
+            context->gmState.seatUnlockPending == 1 &&
+            context->ibus->ignitionStatus == IBUS_IGNITION_OFF &&
+            context->vehicleSpeed == 0
+        ) {
+            context->gmState.seatUnlockPending = 0;
+            if (ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT_STATE) != CONFIG_SETTING_OFF) {
+                ConfigSetSetting(CONFIG_SETTING_COMFORT_SEAT_STATE, CONFIG_SETTING_OFF);
+            }
+            HandlerIBusSeatStartUnlockSequence(context);
+        }
+#endif
     }
+#ifdef ENABLE_COMFORT_SEAT
+    uint8_t isDriverDoorOpen = (pkt[IBUS_PKT_DB1] & 0x01) ? 1 : 0;
+    uint8_t doorJustOpened = (isDriverDoorOpen == 1 && context->gmState.driverDoorOpen == 0) ? 1 : 0;
+    context->gmState.driverDoorOpen = isDriverDoorOpen;
+    // Comfort Seat Exit: Recall M3 when driver door opens after ignition off (speed == 0)
+    if (
+        doorJustOpened == 1 &&
+        context->gmState.seatExitArmed == 1
+    ) {
+        context->gmState.seatExitArmed = 0;
+        if (
+            ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON &&
+            context->ibus->ignitionStatus == IBUS_IGNITION_OFF &&
+            context->vehicleSpeed == 0
+        ) {
+            HandlerIBusSMTrigger(
+                context,
+                IBUS_SM_MEMORY_POS_3,
+                context->ibus->ignitionStatus
+            );
+        }
+    }
+#endif
     // Terminate Welcome Home lights when the driver door opens
     if (
         context->lmState.homeLightsMode == IBUS_LM_HOME_WELCOME &&
@@ -930,6 +1202,19 @@ void HandlerIBusIKEIgnitionStatus(void *ctx, uint8_t *pkt)
             context->monitorStatus = HANDLER_MONITOR_STATUS_UNSET;
             context->gmState.doorsLocked = 0;
             context->gmState.lowSideDoors = 0;
+            context->vehicleSpeed = 0;
+#ifdef ENABLE_COMFORT_SEAT
+            context->gmState.seatDelayM3 = 0;
+            context->seatReturnTicks = 0;
+            if (ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON) {
+                if (context->gmState.driverDoorOpen == 1) {
+                    context->gmState.seatExitArmed = 0;
+                    HandlerIBusSMTrigger(context, IBUS_SM_MEMORY_POS_3, ignitionStatus);
+                } else {
+                    context->gmState.seatExitArmed = 1;
+                }
+            }
+#endif
             // Arm Follow Me Home if ignition was at KL15 or above
             uint8_t homeLightss = ConfigGetSetting(CONFIG_SETTING_COMFORT_HOME_LIGHTS);
             if (
@@ -982,6 +1267,17 @@ void HandlerIBusIKEIgnitionStatus(void *ctx, uint8_t *pkt)
             context->telOnStatus = HANDLER_TEL_ON;
             context->gmState.unlockState = HANDLER_ZKE_UNLOCK_STATE_OFF;
             context->gmState.lockState = HANDLER_ZKE_LOCK_STATE_OFF;
+            context->gmState.seatExitArmed = 0;
+            context->gmState.seatDelayM3 = 0;
+            if (context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_FOLD_BT) {
+                context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_IDLE;
+            }
+            if (
+                ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON &&
+                context->gmState.mirrorsFolded == 1
+            ) {
+                HandlerIBusGMMirrorTrigger(context, IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD);
+            }
             LogDebug(LOG_SOURCE_SYSTEM, "Ign On");
             // Reset the metadata so we don't display the wrong data
             BTClearMetadata(context->bt);
@@ -1077,6 +1373,15 @@ void HandlerIBusIKESpeedRPMUpdate(void *ctx, uint8_t *pkt)
     HandlerContext_t *context = (HandlerContext_t *) ctx;
     uint8_t comfortLock = ConfigGetComfortLock();
     uint16_t speed = pkt[IBUS_PKT_DB1] * 2;
+    context->vehicleSpeed = speed;
+    if (speed > 0) {
+        if (context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_FOLD_BT) {
+            context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_IDLE;
+        }
+        context->gmState.seatExitArmed = 0;
+        context->gmState.seatDelayM3 = 0;
+        context->seatReturnTicks = 0;
+    }
     if (comfortLock != CONFIG_SETTING_OFF && context->gmState.doorsLocked == 0) {
         if (
             (comfortLock == CONFIG_SETTING_COMFORT_LOCK_10KM && speed >= 10) ||
@@ -2441,3 +2746,90 @@ void HandlerTimerIBusPings(void *ctx)
         }
     }
 }
+
+/**
+ * HandlerTimerIBusMirrorStep()
+ *     Description:
+ *         Send the delayed passenger-side (PM-BT) mirror fold/unfold command
+ *         after driver-side (PM-FT) to avoid P-Bus frame drops on ZKE3
+ *     Params:
+ *         void *ctx - The context provided at registration
+ *     Returns:
+ *         void
+ */
+void HandlerTimerIBusMirrorStep(void *ctx)
+{
+    HandlerContext_t *context = (HandlerContext_t *) ctx;
+    if (context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_FOLD_BT) {
+        context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_IDLE;
+        if (
+            context->ibus->ignitionStatus == IBUS_IGNITION_OFF &&
+            context->vehicleSpeed == 0
+        ) {
+            IBusCommandGMMirrorControl(
+                context->ibus,
+                IBUS_CMD_ZKE3_SUBMODULE_PM_BT,
+                IBUS_CMD_ZKE3_JOB_MIRROR_FOLD
+            );
+        }
+    } else if (context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_UNFOLD_BT) {
+        context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_IDLE;
+        IBusCommandGMMirrorControl(
+            context->ibus,
+            IBUS_CMD_ZKE3_SUBMODULE_PM_BT,
+            IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD
+        );
+    }
+}
+
+#ifdef ENABLE_COMFORT_SEAT
+/**
+ * HandlerTimerIBusSeatComfort()
+ *     Description:
+ *         1-second state machine for E39 Seat Comfort Entry (M3 -> 10s -> M1).
+ *         Strictly blocks movement if vehicleSpeed > 0.
+ *     Params:
+ *         void *ctx - The context provided at registration
+ *     Returns:
+ *         void
+ */
+void HandlerTimerIBusSeatComfort(void *ctx)
+{
+    HandlerContext_t *context = (HandlerContext_t *) ctx;
+    if (ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) != CONFIG_SETTING_ON) {
+        context->gmState.seatDelayM3 = 0;
+        context->seatReturnTicks = 0;
+        return;
+    }
+    if (context->gmState.seatDelayM3 == 1) {
+        context->gmState.seatDelayM3 = 0;
+        if (
+            context->ibus->ignitionStatus == IBUS_IGNITION_OFF &&
+            context->vehicleSpeed == 0
+        ) {
+            HandlerIBusSMTrigger(
+                context,
+                IBUS_SM_MEMORY_POS_3,
+                context->ibus->ignitionStatus
+            );
+        } else {
+            context->seatReturnTicks = 0;
+        }
+        return;
+    }
+    if (context->seatReturnTicks > 0) {
+        if (context->vehicleSpeed > 0) {
+            context->seatReturnTicks = 0;
+            return;
+        }
+        context->seatReturnTicks--;
+        if (context->seatReturnTicks == 0) {
+            HandlerIBusSMTrigger(
+                context,
+                IBUS_SM_MEMORY_POS_1,
+                context->ibus->ignitionStatus
+            );
+        }
+    }
+}
+#endif
