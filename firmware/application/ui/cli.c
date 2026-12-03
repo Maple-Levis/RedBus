@@ -1124,13 +1124,16 @@ void CLIProcess()
                 } else if (delimCount >= 3 && UtilsStricmp(msgBuf[1], "SEAT") == 0) {
                     if (UtilsStricmp(msgBuf[2], "M1") == 0) {
                         IBusCommandSMRecallMemory(cli.ibus, IBUS_SM_MEMORY_POS_1);
-                        CLIWrite("Sent SM0 Recall Memory 1 (3F 06 72 0C 02 01 00)\r\n");
+                        CLIWrite("Sent GM3 Seat Memory 1 (00 04 BF 78 01)\r\n");
                     } else if (UtilsStricmp(msgBuf[2], "M2") == 0) {
                         IBusCommandSMRecallMemory(cli.ibus, IBUS_SM_MEMORY_POS_2);
-                        CLIWrite("Sent SM0 Recall Memory 2 (3F 06 72 0C 02 02 00)\r\n");
+                        CLIWrite("Sent GM3 Seat Memory 2 (00 04 BF 78 02)\r\n");
                     } else if (UtilsStricmp(msgBuf[2], "M3") == 0) {
                         IBusCommandSMRecallMemory(cli.ibus, IBUS_SM_MEMORY_POS_3);
-                        CLIWrite("Sent SM0 Recall Memory 3 (3F 06 72 0C 02 04 00)\r\n");
+                        CLIWrite("Sent GM3 Seat Memory 3 (00 04 BF 78 04)\r\n");
+                    } else if (UtilsStricmp(msgBuf[2], "STOP") == 0) {
+                        IBusCommandSMRecallMemory(cli.ibus, IBUS_SM_MEMORY_RELEASE);
+                        CLIWrite("Sent GM3 Seat Memory Release (00 04 BF 78 00)\r\n");
                     } else if (UtilsStricmp(msgBuf[2], "PROBE") == 0) {
                         IBusCommandDIAGetIdentity(cli.ibus, IBUS_DEVICE_SM0);
                         IBusCommandGetModuleStatus(cli.ibus, IBUS_DEVICE_IKE, IBUS_DEVICE_SM0);

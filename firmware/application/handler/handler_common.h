@@ -60,6 +60,7 @@
 #define HANDLER_REMOTE_KEY_HOLD_MS 1000
 #define HANDLER_INT_SEAT_COMFORT 1000
 #define HANDLER_SEAT_RETURN_DELAY_S 10
+#define HANDLER_SEAT_HOLD_RELEASE_S 7
 #define HANDLER_SEAT_DEBOUNCE_MS 1500
 #define HANDLER_INT_BC127_STATE 1000
 #define HANDLER_INT_CDC_ANOUNCE 1000
@@ -197,6 +198,7 @@ typedef struct HandlerContext_t {
     uint8_t mirrorStepTimerId;
     uint8_t seatTimerId;
     uint8_t seatReturnTicks;
+    uint8_t seatHoldReleaseTicks;
     uint8_t seatLastPos;
     uint16_t vehicleSpeed;
     uint32_t cdChangerLastPoll;
