@@ -705,30 +705,31 @@ static void HandlerIBusSMRelease(HandlerContext_t *context)
  *     Description:
  *         Recall an E38/E39/E52/E53 Seat Memory slot (M1 or M3) via GM3
  *         broadcast (00 04 BF 78 [pos]) and auto-release after 7 seconds.
- *         M3 (comfort exit/entry) strictly requires ignition OFF and speed == 0.
- *         M1 (return to driving position) strictly requires speed == 0.
+ *         - M3 (comfort exit/entry) strictly requires ignition OFF and speed == 0.
+ *         - M1 (return to driving position) runs on ignition ON (KL_R/KL_15)
+ *           without gating on speed.
  *     Params:
  *         HandlerContext_t *context - The handler context
  *         uint8_t position - IBUS_SM_MEMORY_POS_1 or IBUS_SM_MEMORY_POS_3
  *         uint8_t ignStatus - Current ignition status
+ *         uint16_t speed - Current vehicle speed
  *     Returns:
  *         uint8_t - 1 if sent, 0 if blocked or debounced
  */
 static uint8_t HandlerIBusSMTrigger(
     HandlerContext_t *context,
     uint8_t position,
-    uint8_t ignStatus
+    uint8_t ignStatus,
+    uint16_t speed
 ) {
     if (context->ibus->vehicleType != IBUS_VEHICLE_TYPE_E38_E39_E52_E53) {
         return 0;
     }
-    if (context->vehicleSpeed > 0) {
-        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat recall blocked (moving)");
-        return 0;
-    }
-    if (position == IBUS_SM_MEMORY_POS_3 && ignStatus != IBUS_IGNITION_OFF) {
-        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat M3 blocked (ign on)");
-        return 0;
+    if (position == IBUS_SM_MEMORY_POS_3) {
+        if (ignStatus != IBUS_IGNITION_OFF || speed > 0) {
+            LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat M3 blocked (unsafe state)");
+            return 0;
+        }
     }
     uint32_t now = TimerGetMillis();
     if (
@@ -737,6 +738,9 @@ static uint8_t HandlerIBusSMTrigger(
         (now - context->seatLastAction) < HANDLER_SEAT_DEBOUNCE_MS
     ) {
         return 0;
+    }
+    if (context->seatHoldReleaseTicks > 0) {
+        HandlerIBusSMRelease(context);
     }
     context->seatLastPos = position;
     context->seatLastAction = now;
@@ -747,18 +751,15 @@ static uint8_t HandlerIBusSMTrigger(
     }
     IBusCommandSMRecallMemory(context->ibus, position);
     context->seatHoldReleaseTicks = HANDLER_SEAT_HOLD_RELEASE_S;
-    if (context->seatReturnTicks == 0) {
-        TimerResetScheduledTask(context->seatTimerId);
-    }
+    TimerResetScheduledTask(context->seatTimerId);
     return 1;
 }
 
 /**
  * HandlerIBusSeatStartUnlockSequence()
  *     Description:
- *         On remote unlock: immediately broadcast M3 (00 04 BF 78 04),
- *         auto-release M3 at +7s, recall M1 (00 04 BF 78 01) at +10s,
- *         and auto-release M1 at +17s.
+ *         On remote unlock: ensure seat is at M3 (00 04 BF 78 04) for easy
+ *         entry; M1 return is triggered when key turns to ignition ON.
  *     Params:
  *         HandlerContext_t *context - The handler context
  *     Returns:
@@ -775,9 +776,13 @@ static void HandlerIBusSeatStartUnlockSequence(HandlerContext_t *context)
     }
     context->gmState.seatExitArmed = 0;
     context->gmState.seatDelayM3 = 0;
-    context->seatReturnTicks = HANDLER_SEAT_RETURN_DELAY_S;
-    HandlerIBusSMTrigger(context, IBUS_SM_MEMORY_POS_3, context->ibus->ignitionStatus);
-    TimerResetScheduledTask(context->seatTimerId);
+    context->seatReturnTicks = 0;
+    HandlerIBusSMTrigger(
+        context,
+        IBUS_SM_MEMORY_POS_3,
+        context->ibus->ignitionStatus,
+        context->vehicleSpeed
+    );
 }
 #endif
 
@@ -1079,27 +1084,7 @@ void HandlerIBusGMDoorsFlapsStatusResponse(void *ctx, uint8_t *pkt)
 #endif
     }
 #ifdef ENABLE_COMFORT_SEAT
-    uint8_t isDriverDoorOpen = (pkt[IBUS_PKT_DB1] & 0x01) ? 1 : 0;
-    uint8_t doorJustOpened = (isDriverDoorOpen == 1 && context->gmState.driverDoorOpen == 0) ? 1 : 0;
-    context->gmState.driverDoorOpen = isDriverDoorOpen;
-    // Comfort Seat Exit: Recall M3 when driver door opens after ignition off (speed == 0)
-    if (
-        doorJustOpened == 1 &&
-        context->gmState.seatExitArmed == 1
-    ) {
-        context->gmState.seatExitArmed = 0;
-        if (
-            ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON &&
-            context->ibus->ignitionStatus == IBUS_IGNITION_OFF &&
-            context->vehicleSpeed == 0
-        ) {
-            HandlerIBusSMTrigger(
-                context,
-                IBUS_SM_MEMORY_POS_3,
-                context->ibus->ignitionStatus
-            );
-        }
-    }
+    context->gmState.driverDoorOpen = (pkt[IBUS_PKT_DB1] & 0x01) ? 1 : 0;
 #endif
     // Terminate Welcome Home lights when the driver door opens
     if (
@@ -1258,17 +1243,25 @@ void HandlerIBusIKEIgnitionStatus(void *ctx, uint8_t *pkt)
             context->monitorStatus = HANDLER_MONITOR_STATUS_UNSET;
             context->gmState.doorsLocked = 0;
             context->gmState.lowSideDoors = 0;
+#ifdef ENABLE_COMFORT_SEAT
+            uint16_t prevSpeed = context->vehicleSpeed;
+#endif
             context->vehicleSpeed = 0;
 #ifdef ENABLE_COMFORT_SEAT
+            context->gmState.seatExitArmed = 0;
             context->gmState.seatDelayM3 = 0;
             context->seatReturnTicks = 0;
-            if (ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON) {
-                if (context->gmState.driverDoorOpen == 1) {
-                    context->gmState.seatExitArmed = 0;
-                    HandlerIBusSMTrigger(context, IBUS_SM_MEMORY_POS_3, ignitionStatus);
-                } else {
-                    context->gmState.seatExitArmed = 1;
-                }
+            if (
+                ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON &&
+                context->ibus->ignitionStatus != IBUS_IGNITION_KL99 &&
+                prevSpeed == 0
+            ) {
+                HandlerIBusSMTrigger(
+                    context,
+                    IBUS_SM_MEMORY_POS_3,
+                    ignitionStatus,
+                    prevSpeed
+                );
             }
 #endif
             // Arm Follow Me Home if ignition was at KL15 or above
@@ -1339,6 +1332,20 @@ void HandlerIBusIKEIgnitionStatus(void *ctx, uint8_t *pkt)
                 // Safety fallback: unfold immediately when ignition turns on
                 HandlerIBusGMMirrorTrigger(context, IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD, 0);
             }
+#ifdef ENABLE_COMFORT_SEAT
+            if (
+                ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON &&
+                ignitionStatus != IBUS_IGNITION_KL99
+            ) {
+                // Return seat from M3 -> M1 immediately when key turns to ignition ON
+                HandlerIBusSMTrigger(
+                    context,
+                    IBUS_SM_MEMORY_POS_1,
+                    ignitionStatus,
+                    0
+                );
+            }
+#endif
             LogDebug(LOG_SOURCE_SYSTEM, "Ign On");
             // Reset the metadata so we don't display the wrong data
             BTClearMetadata(context->bt);
@@ -1447,7 +1454,9 @@ void HandlerIBusIKESpeedRPMUpdate(void *ctx, uint8_t *pkt)
         context->gmState.seatDelayM3 = 0;
         context->seatReturnTicks = 0;
 #ifdef ENABLE_COMFORT_SEAT
-        HandlerIBusSMRelease(context);
+        if (context->seatLastPos == IBUS_SM_MEMORY_POS_3) {
+            HandlerIBusSMRelease(context);
+        }
 #endif
     }
     if (comfortLock != CONFIG_SETTING_OFF && context->gmState.doorsLocked == 0) {
@@ -2890,10 +2899,9 @@ void HandlerTimerIBusMirrorStep(void *ctx)
 /**
  * HandlerTimerIBusSeatComfort()
  *     Description:
- *         1-second non-blocking state machine for E39 Seat Comfort Entry/Exit:
+ *         1-second non-blocking timer for E39 Seat Comfort virtual button hold:
  *         - Auto-releases virtual memory button (00 04 BF 78 00 C3) after 7s
- *         - Triggers M1 return 10s after remote unlock M3 (if vehicleSpeed == 0)
- *         - Emergency-releases immediately if vehicleSpeed > 0
+ *         - Emergency-releases M3 immediately if vehicleSpeed > 0
  *     Params:
  *         void *ctx - The context provided at registration
  *     Returns:
@@ -2903,14 +2911,13 @@ void HandlerTimerIBusSeatComfort(void *ctx)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
     if (ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) != CONFIG_SETTING_ON) {
-        context->gmState.seatDelayM3 = 0;
-        context->seatReturnTicks = 0;
         HandlerIBusSMRelease(context);
         return;
     }
-    if (context->vehicleSpeed > 0) {
-        context->gmState.seatDelayM3 = 0;
-        context->seatReturnTicks = 0;
+    if (
+        context->vehicleSpeed > 0 &&
+        context->seatLastPos == IBUS_SM_MEMORY_POS_3
+    ) {
         HandlerIBusSMRelease(context);
         return;
     }
@@ -2919,16 +2926,6 @@ void HandlerTimerIBusSeatComfort(void *ctx)
         if (context->seatHoldReleaseTicks == 0) {
             LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat Recall Release");
             IBusCommandSMRecallMemory(context->ibus, IBUS_SM_MEMORY_RELEASE);
-        }
-    }
-    if (context->seatReturnTicks > 0) {
-        context->seatReturnTicks--;
-        if (context->seatReturnTicks == 0) {
-            HandlerIBusSMTrigger(
-                context,
-                IBUS_SM_MEMORY_POS_1,
-                context->ibus->ignitionStatus
-            );
         }
     }
 }
