@@ -686,9 +686,25 @@ void HandlerIBusFirstMessageReceived(void *ctx, uint8_t *pkt)
 
 #ifdef ENABLE_COMFORT_SEAT
 /**
+ * HandlerIBusSMRelease()
+ *     Description:
+ *         Send GM3 memory button release broadcast (00 04 BF 78 00 C3) if a
+ *         virtual memory button hold is currently active.
+ */
+static void HandlerIBusSMRelease(HandlerContext_t *context)
+{
+    if (context->seatHoldReleaseTicks > 0) {
+        context->seatHoldReleaseTicks = 0;
+        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat Recall Release");
+        IBusCommandSMRecallMemory(context->ibus, IBUS_SM_MEMORY_RELEASE);
+    }
+}
+
+/**
  * HandlerIBusSMTrigger()
  *     Description:
- *         Recall an E38/E39/E52/E53 Seat Memory slot (M1 or M3) with safety interlocks.
+ *         Recall an E38/E39/E52/E53 Seat Memory slot (M1 or M3) via GM3
+ *         broadcast (00 04 BF 78 [pos]) and auto-release after 7 seconds.
  *         M3 (comfort exit/entry) strictly requires ignition OFF and speed == 0.
  *         M1 (return to driving position) strictly requires speed == 0.
  *     Params:
@@ -725,20 +741,24 @@ static uint8_t HandlerIBusSMTrigger(
     context->seatLastPos = position;
     context->seatLastAction = now;
     if (position == IBUS_SM_MEMORY_POS_3) {
-        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat Recall M3");
+        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat Recall M3 (00 04 BF 78 04)");
     } else if (position == IBUS_SM_MEMORY_POS_1) {
-        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat Recall M1");
+        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat Recall M1 (00 04 BF 78 01)");
     }
     IBusCommandSMRecallMemory(context->ibus, position);
+    context->seatHoldReleaseTicks = HANDLER_SEAT_HOLD_RELEASE_S;
+    if (context->seatReturnTicks == 0) {
+        TimerResetScheduledTask(context->seatTimerId);
+    }
     return 1;
 }
 
 /**
  * HandlerIBusSeatStartUnlockSequence()
  *     Description:
- *         On remote unlock: recall M3 (comfort entry), then recall M1 after 10s.
- *         If auto-folding mirrors are also active, delay M3 by 1s so P-Bus traffic
- *         from GM3->PM-FT/PM-BT completes cleanly before GM3->SM0.
+ *         On remote unlock: immediately broadcast M3 (00 04 BF 78 04),
+ *         auto-release M3 at +7s, recall M1 (00 04 BF 78 01) at +10s,
+ *         and auto-release M1 at +17s.
  *     Params:
  *         HandlerContext_t *context - The handler context
  *     Returns:
@@ -754,13 +774,9 @@ static void HandlerIBusSeatStartUnlockSequence(HandlerContext_t *context)
         return;
     }
     context->gmState.seatExitArmed = 0;
-    if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON) {
-        context->gmState.seatDelayM3 = 1;
-    } else {
-        context->gmState.seatDelayM3 = 0;
-        HandlerIBusSMTrigger(context, IBUS_SM_MEMORY_POS_3, context->ibus->ignitionStatus);
-    }
+    context->gmState.seatDelayM3 = 0;
     context->seatReturnTicks = HANDLER_SEAT_RETURN_DELAY_S;
+    HandlerIBusSMTrigger(context, IBUS_SM_MEMORY_POS_3, context->ibus->ignitionStatus);
     TimerResetScheduledTask(context->seatTimerId);
 }
 #endif
@@ -963,6 +979,9 @@ void HandlerIBusGMRemoteKeyEntry(void *ctx, uint8_t *pkt)
             // Cancel any pending unlock->M1 countdown if user locks the car
             context->gmState.seatDelayM3 = 0;
             context->seatReturnTicks = 0;
+#ifdef ENABLE_COMFORT_SEAT
+            HandlerIBusSMRelease(context);
+#endif
             if (
                 ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON &&
                 context->vehicleSpeed == 0
@@ -1427,6 +1446,9 @@ void HandlerIBusIKESpeedRPMUpdate(void *ctx, uint8_t *pkt)
         context->gmState.seatExitArmed = 0;
         context->gmState.seatDelayM3 = 0;
         context->seatReturnTicks = 0;
+#ifdef ENABLE_COMFORT_SEAT
+        HandlerIBusSMRelease(context);
+#endif
     }
     if (comfortLock != CONFIG_SETTING_OFF && context->gmState.doorsLocked == 0) {
         if (
@@ -2868,8 +2890,10 @@ void HandlerTimerIBusMirrorStep(void *ctx)
 /**
  * HandlerTimerIBusSeatComfort()
  *     Description:
- *         1-second state machine for E39 Seat Comfort Entry (M3 -> 10s -> M1).
- *         Strictly blocks movement if vehicleSpeed > 0.
+ *         1-second non-blocking state machine for E39 Seat Comfort Entry/Exit:
+ *         - Auto-releases virtual memory button (00 04 BF 78 00 C3) after 7s
+ *         - Triggers M1 return 10s after remote unlock M3 (if vehicleSpeed == 0)
+ *         - Emergency-releases immediately if vehicleSpeed > 0
  *     Params:
  *         void *ctx - The context provided at registration
  *     Returns:
@@ -2881,29 +2905,23 @@ void HandlerTimerIBusSeatComfort(void *ctx)
     if (ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) != CONFIG_SETTING_ON) {
         context->gmState.seatDelayM3 = 0;
         context->seatReturnTicks = 0;
+        HandlerIBusSMRelease(context);
         return;
     }
-    if (context->gmState.seatDelayM3 == 1) {
+    if (context->vehicleSpeed > 0) {
         context->gmState.seatDelayM3 = 0;
-        if (
-            context->ibus->ignitionStatus == IBUS_IGNITION_OFF &&
-            context->vehicleSpeed == 0
-        ) {
-            HandlerIBusSMTrigger(
-                context,
-                IBUS_SM_MEMORY_POS_3,
-                context->ibus->ignitionStatus
-            );
-        } else {
-            context->seatReturnTicks = 0;
-        }
+        context->seatReturnTicks = 0;
+        HandlerIBusSMRelease(context);
         return;
+    }
+    if (context->seatHoldReleaseTicks > 0) {
+        context->seatHoldReleaseTicks--;
+        if (context->seatHoldReleaseTicks == 0) {
+            LogInfo(LOG_SOURCE_SYSTEM, "Handler: Seat Recall Release");
+            IBusCommandSMRecallMemory(context->ibus, IBUS_SM_MEMORY_RELEASE);
+        }
     }
     if (context->seatReturnTicks > 0) {
-        if (context->vehicleSpeed > 0) {
-            context->seatReturnTicks = 0;
-            return;
-        }
         context->seatReturnTicks--;
         if (context->seatReturnTicks == 0) {
             HandlerIBusSMTrigger(

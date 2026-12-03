@@ -69,6 +69,7 @@ void HandlerInit(BT_t *bt, IBus_t *ibus)
     Context.powerStatus = HANDLER_POWER_ON;
     Context.powerOffTicks = 0;
     Context.seatReturnTicks = 0;
+    Context.seatHoldReleaseTicks = 0;
     Context.seatLastPos = 0;
     Context.vehicleSpeed = 0;
     Context.mirrorLastAction = 0;
