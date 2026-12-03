@@ -194,7 +194,7 @@ void HandlerIBusInit(HandlerContext_t *context)
     context->mirrorStepTimerId = TimerRegisterScheduledTask(
         &HandlerTimerIBusMirrorStep,
         context,
-        HANDLER_INT_MIRROR_STEP
+        TIMER_TASK_DISABLED
     );
 #ifdef ENABLE_COMFORT_SEAT
     context->seatTimerId = TimerRegisterScheduledTask(
@@ -768,18 +768,23 @@ static void HandlerIBusSeatStartUnlockSequence(HandlerContext_t *context)
 /**
  * HandlerIBusGMMirrorTrigger()
  *     Description:
- *         Trigger E38/E39/E52/E53 ZKE3 power-folding mirror action.
- *         Sends driver door module (PM-FT) command immediately and schedules
- *         passenger door module (PM-BT) command after HANDLER_INT_MIRROR_STEP.
+ *         Non-blocking state machine trigger for E38/E39/E52/E53 ZKE3
+ *         power-folding mirrors. Supports an optional non-blocking start delay
+ *         (e.g. 1500ms after remote lock/unlock), then sends PM-FT (driver)
+ *         followed 350ms later by PM-BT (passenger).
  *         Safety interlocks strictly block FOLD unless ignition is OFF and speed is 0.
  *     Params:
  *         HandlerContext_t *context - The handler context
  *         uint8_t action - IBUS_CMD_ZKE3_JOB_MIRROR_FOLD or UNFOLD
+ *         uint16_t delayMs - Non-blocking delay before sending PM-FT (0 = immediate)
  *     Returns:
  *         void
  */
-static void HandlerIBusGMMirrorTrigger(HandlerContext_t *context, uint8_t action)
-{
+static void HandlerIBusGMMirrorTrigger(
+    HandlerContext_t *context,
+    uint8_t action,
+    uint16_t delayMs
+) {
     if (context->ibus->vehicleType != IBUS_VEHICLE_TYPE_E38_E39_E52_E53) {
         return;
     }
@@ -805,24 +810,43 @@ static void HandlerIBusGMMirrorTrigger(HandlerContext_t *context, uint8_t action
     }
     context->gmState.lastMirrorAction = actionCode;
     context->mirrorLastAction = now;
-    IBusCommandGMMirrorControl(
-        context->ibus,
-        IBUS_CMD_ZKE3_SUBMODULE_PM_FT,
-        action
-    );
     if (actionCode == HANDLER_ZKE_MIRROR_ACTION_FOLD) {
-        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Mirrors Fold");
-        context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_FOLD_BT;
-        context->gmState.mirrorsFolded = 1;
-        if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE) != CONFIG_SETTING_ON) {
-            ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE, CONFIG_SETTING_ON);
+        if (delayMs > 0) {
+            LogInfo(LOG_SOURCE_SYSTEM, "Handler: Mirrors Fold scheduled (%ums)", delayMs);
+            context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_WAIT_FOLD;
+            TimerSetTaskInterval(context->mirrorStepTimerId, delayMs);
+        } else {
+            LogInfo(LOG_SOURCE_SYSTEM, "Handler: Mirrors Fold");
+            context->gmState.mirrorsFolded = 1;
+            if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE) != CONFIG_SETTING_ON) {
+                ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE, CONFIG_SETTING_ON);
+            }
+            IBusCommandGMMirrorControl(
+                context->ibus,
+                IBUS_CMD_ZKE3_SUBMODULE_PM_FT,
+                IBUS_CMD_ZKE3_JOB_MIRROR_FOLD
+            );
+            context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_FOLD_BT;
+            TimerSetTaskInterval(context->mirrorStepTimerId, HANDLER_INT_MIRROR_STEP);
         }
     } else {
-        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Mirrors Unfold");
-        context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_UNFOLD_BT;
         context->gmState.mirrorsFolded = 0;
         if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE) != CONFIG_SETTING_OFF) {
             ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE, CONFIG_SETTING_OFF);
+        }
+        if (delayMs > 0) {
+            LogInfo(LOG_SOURCE_SYSTEM, "Handler: Mirrors Unfold scheduled (%ums)", delayMs);
+            context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_WAIT_UNFOLD;
+            TimerSetTaskInterval(context->mirrorStepTimerId, delayMs);
+        } else {
+            LogInfo(LOG_SOURCE_SYSTEM, "Handler: Mirrors Unfold");
+            IBusCommandGMMirrorControl(
+                context->ibus,
+                IBUS_CMD_ZKE3_SUBMODULE_PM_FT,
+                IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD
+            );
+            context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_UNFOLD_BT;
+            TimerSetTaskInterval(context->mirrorStepTimerId, HANDLER_INT_MIRROR_STEP);
         }
     }
     TimerResetScheduledTask(context->mirrorStepTimerId);
@@ -943,7 +967,11 @@ void HandlerIBusGMRemoteKeyEntry(void *ctx, uint8_t *pkt)
                 ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON &&
                 context->vehicleSpeed == 0
             ) {
-                HandlerIBusGMMirrorTrigger(context, IBUS_CMD_ZKE3_JOB_MIRROR_FOLD);
+                HandlerIBusGMMirrorTrigger(
+                    context,
+                    IBUS_CMD_ZKE3_JOB_MIRROR_FOLD,
+                    HANDLER_MIRROR_DELAY_MS
+                );
             }
 #ifdef ENABLE_COMFORT_SEAT
             if (ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON) {
@@ -955,7 +983,11 @@ void HandlerIBusGMRemoteKeyEntry(void *ctx, uint8_t *pkt)
 #endif
         } else if (keyAction == IBUS_GM_REMOTE_KEY_UNLOCK) {
             if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON) {
-                HandlerIBusGMMirrorTrigger(context, IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD);
+                HandlerIBusGMMirrorTrigger(
+                    context,
+                    IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD,
+                    HANDLER_MIRROR_DELAY_MS
+                );
             }
 #ifdef ENABLE_COMFORT_SEAT
             if (
@@ -1005,7 +1037,12 @@ void HandlerIBusGMDoorsFlapsStatusResponse(void *ctx, uint8_t *pkt)
             ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON &&
             context->gmState.mirrorsFolded == 1
         ) {
-            HandlerIBusGMMirrorTrigger(context, IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD);
+            // Cold-boot after overnight sleep already spent ~1s in bootloader
+            HandlerIBusGMMirrorTrigger(
+                context,
+                IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD,
+                HANDLER_MIRROR_COLD_UNLOCK_DELAY_MS
+            );
         }
 #ifdef ENABLE_COMFORT_SEAT
         if (
@@ -1269,14 +1306,19 @@ void HandlerIBusIKEIgnitionStatus(void *ctx, uint8_t *pkt)
             context->gmState.lockState = HANDLER_ZKE_LOCK_STATE_OFF;
             context->gmState.seatExitArmed = 0;
             context->gmState.seatDelayM3 = 0;
-            if (context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_FOLD_BT) {
+            if (
+                context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_WAIT_FOLD ||
+                context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_FOLD_BT
+            ) {
                 context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_IDLE;
+                TimerSetTaskInterval(context->mirrorStepTimerId, TIMER_TASK_DISABLED);
             }
             if (
                 ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON &&
                 context->gmState.mirrorsFolded == 1
             ) {
-                HandlerIBusGMMirrorTrigger(context, IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD);
+                // Safety fallback: unfold immediately when ignition turns on
+                HandlerIBusGMMirrorTrigger(context, IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD, 0);
             }
             LogDebug(LOG_SOURCE_SYSTEM, "Ign On");
             // Reset the metadata so we don't display the wrong data
@@ -1375,8 +1417,12 @@ void HandlerIBusIKESpeedRPMUpdate(void *ctx, uint8_t *pkt)
     uint16_t speed = pkt[IBUS_PKT_DB1] * 2;
     context->vehicleSpeed = speed;
     if (speed > 0) {
-        if (context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_FOLD_BT) {
+        if (
+            context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_WAIT_FOLD ||
+            context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_FOLD_BT
+        ) {
             context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_IDLE;
+            TimerSetTaskInterval(context->mirrorStepTimerId, TIMER_TASK_DISABLED);
         }
         context->gmState.seatExitArmed = 0;
         context->gmState.seatDelayM3 = 0;
@@ -2760,8 +2806,31 @@ void HandlerTimerIBusPings(void *ctx)
 void HandlerTimerIBusMirrorStep(void *ctx)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
-    if (context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_FOLD_BT) {
+    if (context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_WAIT_FOLD) {
+        if (
+            context->ibus->ignitionStatus == IBUS_IGNITION_OFF &&
+            context->vehicleSpeed == 0
+        ) {
+            LogInfo(LOG_SOURCE_SYSTEM, "Handler: Mirrors Fold");
+            context->gmState.mirrorsFolded = 1;
+            if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE) != CONFIG_SETTING_ON) {
+                ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE, CONFIG_SETTING_ON);
+            }
+            IBusCommandGMMirrorControl(
+                context->ibus,
+                IBUS_CMD_ZKE3_SUBMODULE_PM_FT,
+                IBUS_CMD_ZKE3_JOB_MIRROR_FOLD
+            );
+            context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_FOLD_BT;
+            TimerSetTaskInterval(context->mirrorStepTimerId, HANDLER_INT_MIRROR_STEP);
+            TimerResetScheduledTask(context->mirrorStepTimerId);
+        } else {
+            context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_IDLE;
+            TimerSetTaskInterval(context->mirrorStepTimerId, TIMER_TASK_DISABLED);
+        }
+    } else if (context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_FOLD_BT) {
         context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_IDLE;
+        TimerSetTaskInterval(context->mirrorStepTimerId, TIMER_TASK_DISABLED);
         if (
             context->ibus->ignitionStatus == IBUS_IGNITION_OFF &&
             context->vehicleSpeed == 0
@@ -2772,13 +2841,26 @@ void HandlerTimerIBusMirrorStep(void *ctx)
                 IBUS_CMD_ZKE3_JOB_MIRROR_FOLD
             );
         }
+    } else if (context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_WAIT_UNFOLD) {
+        LogInfo(LOG_SOURCE_SYSTEM, "Handler: Mirrors Unfold");
+        IBusCommandGMMirrorControl(
+            context->ibus,
+            IBUS_CMD_ZKE3_SUBMODULE_PM_FT,
+            IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD
+        );
+        context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_UNFOLD_BT;
+        TimerSetTaskInterval(context->mirrorStepTimerId, HANDLER_INT_MIRROR_STEP);
+        TimerResetScheduledTask(context->mirrorStepTimerId);
     } else if (context->gmState.mirrorStep == HANDLER_ZKE_MIRROR_STEP_UNFOLD_BT) {
         context->gmState.mirrorStep = HANDLER_ZKE_MIRROR_STEP_IDLE;
+        TimerSetTaskInterval(context->mirrorStepTimerId, TIMER_TASK_DISABLED);
         IBusCommandGMMirrorControl(
             context->ibus,
             IBUS_CMD_ZKE3_SUBMODULE_PM_BT,
             IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD
         );
+    } else {
+        TimerSetTaskInterval(context->mirrorStepTimerId, TIMER_TASK_DISABLED);
     }
 }
 
