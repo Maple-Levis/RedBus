@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <xc.h>
 #include "char_queue.h"
+#include "../mappings.h"
 #define UART_BAUD_115200 34
 #define UART_BAUD_9600 103
 #define UART_ERR_GERR 0x1
@@ -32,6 +33,9 @@ typedef struct UART_t {
     uint8_t moduleIndex;
     uint8_t txPin;
     volatile uint16_t rxError;
+#if IBUS_TRANSCEIVER_TLE7259
+    volatile uint16_t rxEventCount;
+#endif
     volatile UART *registers;
 } UART_t;
 

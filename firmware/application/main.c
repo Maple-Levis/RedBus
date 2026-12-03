@@ -38,17 +38,37 @@ int main(void)
     // Set all ports as outputs
     TRISB = 0;
     TRISC = 0;
+#if IBUS_TRANSCEIVER_TLE7259
+    // Preload recessive TXD before enabling outputs. RD0 has no PCB connection.
+    LATD = _LATD_LATD10_MASK;
+    TRISD = _TRISD_TRISD11_MASK | _TRISD_TRISD5_MASK;
+#else
     TRISD = 0;
+#endif
     TRISE = 0;
     TRISF = 0;
+#if IBUS_TRANSCEIVER_TLE7259
+    // Keep the board-version strap as an input throughout startup.
+    TRISG = _TRISG_TRISG8_MASK;
+#else
     TRISG = 0;
+#endif
 
     // Drive all ports to logic low
     LATB = 0;
     LATC = 0;
+#if IBUS_TRANSCEIVER_TLE7259
+    IBUS_UART_TX_PIN = 1;
+#else
     LATD = 0;
+#endif
     LATE = 0;
+#if IBUS_TRANSCEIVER_TLE7259
+    // The bootloader may already be holding the INH-powered regulator on.
+    LATF &= _LATF_LATF1_MASK;
+#else
     LATF = 0;
+#endif
     LATG = 0;
 
     // Set the I/O ports to outputs
@@ -71,7 +91,12 @@ int main(void)
     BT_UART_RX_PIN_MODE = 1;
     EEPROM_SDI_PIN_MODE = 1;
     IBUS_UART_RX_PIN_MODE = 1;
+#if IBUS_TRANSCEIVER_TLE7259
+    IBUS_UART_STATUS_PIN = 0;
+    IBUS_UART_STATUS_MODE = 0;
+#else
     IBUS_UART_STATUS_MODE = 1;
+#endif
     SYSTEM_UART_RX_PIN_MODE = 1;
     SYS_DTR_MODE = 1;
 
@@ -79,8 +104,10 @@ int main(void)
     BOARD_VERSION_PD = 1;
     // Set the UART mode to MCU for the remainder of this application code
     UART_SEL = UART_SEL_MCU;
+#if !IBUS_TRANSCEIVER_TLE7259
     // Enable the IBus Regulator
     IBUS_EN = 1;
+#endif
     // Turn the PAM8406 off until it's required
     PAM_SHDN = 0;
     // Pull the DIT4096 low (Shared pin with HW1.x)
@@ -123,6 +150,10 @@ int main(void)
 
     struct IBus_t ibus = IBusInit();
     UARTAddModuleHandler(&ibus.uart);
+#if IBUS_TRANSCEIVER_TLE7259
+    IBUS_EN = 1;
+    TimerDelayMicroseconds(200);
+#endif
 
     // WM8804 and PCM5122 must be initialized after the I2C Bus
     if (boardVersion == BOARD_VERSION_ONE) {

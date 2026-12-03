@@ -64,6 +64,11 @@ IBus_t IBusInit()
     ibus.ambientTemperature = IBUS_TEMP_UNSET;
     ibus.coolantTemperature = 0;
     ibus.txLastStamp = 0;
+#if IBUS_TRANSCEIVER_TLE7259
+    ibus.lastRxEventCount = 0;
+    ibus.txBackoffMs = IBUS_TX_FRAME_IDLE_WAIT;
+    ibus.txCollisionCount = 0;
+#endif
     memset(ibus.ambientTemperatureCalculated, 0, 7);
     memset(ibus.telematicsLocale, 0, sizeof(ibus.telematicsLocale));
     memset(ibus.telematicsStreet, 0, sizeof(ibus.telematicsStreet));
@@ -984,6 +989,82 @@ static uint8_t IBusValidateChecksum(uint8_t *msg)
     }
 }
 
+#if IBUS_TRANSCEIVER_TLE7259
+static uint8_t IBusCanStart(IBus_t *ibus, uint16_t txCount)
+{
+    return IBUS_UART_RX_STATUS && U1STAbits.RIDLE && U1STAbits.TRMT &&
+           !U1STAbits.URXDA && !U1STAbits.OERR && !_U1RXIF && !ibus->uart.rxError &&
+           ibus->uart.rxEventCount == ibus->lastRxEventCount &&
+           CharQueueGetSize(&ibus->uart.rxQueue) == txCount;
+}
+
+static void IBusTransmitWithEcho(IBus_t *ibus)
+{
+    uint32_t now = TimerGetMillis();
+    uint16_t txCount = 0;
+    if (ibus->txBufferReadbackIdx != ibus->txBufferReadIdx ||
+        now - ibus->txLastStamp < ibus->txBackoffMs ||
+        now - ibus->rxLastStamp < IBUS_TX_FRAME_IDLE_WAIT || !IBusCanStart(ibus, txCount)) {
+        return;
+    }
+
+    uint8_t read = ibus->txBufferReadIdx;
+    uint8_t msgLen = ibus->txBuffer[read][IBUS_PKT_LEN] + 2;
+    uint8_t txTimeout = IBUS_TX_TIMEOUT_OFF;
+    uint8_t idx;
+    for (idx = 0; idx < msgLen; idx++) {
+        uint16_t evBefore = ibus->uart.rxEventCount;
+        uint16_t errBefore = ibus->uart.rxError;
+        uint16_t expectedIdx = CharQueueGetSize(&ibus->uart.rxQueue);
+        uint8_t txByte = ibus->txBuffer[read][idx];
+        if (idx == 0 && !IBusCanStart(ibus, txCount)) {
+            return; // Another sender won the bus before the first byte.
+        }
+        if (expectedIdx == txCount && !errBefore &&
+            evBefore == (uint16_t)(ibus->lastRxEventCount + txCount)) {
+            ibus->uart.registers->uxtxreg = txByte;
+            uint8_t poll;
+            for (poll = 0; poll < IBUS_TX_ECHO_TIMEOUT_ITERS; poll++) {
+                TimerDelayMicroseconds(IBUS_TX_ECHO_POLL_US);
+                if (ibus->uart.rxEventCount != evBefore) {
+                    break;
+                }
+            }
+            if ((uint16_t)(ibus->uart.rxEventCount - evBefore) == 1 &&
+                ibus->uart.rxError == errBefore &&
+                CharQueueGetSize(&ibus->uart.rxQueue) == expectedIdx + 1 &&
+                CharQueueGetOffset(&ibus->uart.rxQueue, expectedIdx) == txByte) {
+                txCount++;
+                continue; // The normal RX parser consumes the verified echo.
+            }
+        }
+
+        txTimeout = IBUS_TX_TIMEOUT_ON;
+        break;
+    }
+
+    ibus->txLastStamp = TimerGetMillis();
+    if (txTimeout == IBUS_TX_TIMEOUT_ON) {
+        ibus->txBackoffMs = 12 + ((ibus->txLastStamp ^ (idx * 7u) ^ ibus->txCollisionCount) & 0x0F);
+        ibus->txCollisionCount++;
+        // This attempt started with an empty FIFO; skip only its damaged prefix.
+        ibus->rxDiscardCount = CharQueueGetSize(&ibus->uart.rxQueue);
+        LogRaw("IBus: ERR_COL\r\n");
+        if (ibus->txCollisionCount >= IBUS_TX_MAX_COLLISIONS) {
+            ibus->txBufferReadIdx = (read + 1) % IBUS_TX_BUFFER_SIZE;
+            ibus->txBufferReadbackIdx = ibus->txBufferReadIdx;
+            ibus->txCollisionCount = 0;
+            ibus->txRetries = 0;
+            LogRaw("IBus: ERR_COL_DROP\r\n");
+        }
+        return;
+    }
+    ibus->txBackoffMs = IBUS_TX_FRAME_IDLE_WAIT;
+    ibus->txCollisionCount = 0;
+    ibus->txBufferReadIdx = (read + 1) % IBUS_TX_BUFFER_SIZE;
+}
+#endif
+
 /**
  * IBusProcess()
  *     Description:
@@ -995,6 +1076,26 @@ static uint8_t IBusValidateChecksum(uint8_t *msg)
  */
 void IBusProcess(IBus_t *ibus)
 {
+#if IBUS_TRANSCEIVER_TLE7259
+    if (!IBUS_EN) {
+        return;
+    }
+    uint16_t received = ibus->uart.rxEventCount;
+    uint32_t now = TimerGetMillis();
+    if (received != ibus->lastRxEventCount) {
+        ibus->lastRxEventCount = received;
+        ibus->rxLastStamp = now;
+    }
+    // Consume collided bytes in the RX path, preserving later arrivals.
+    while (ibus->rxDiscardCount && CharQueueGetSize(&ibus->uart.rxQueue)) {
+        CharQueueNext(&ibus->uart.rxQueue);
+        ibus->rxDiscardCount--;
+    }
+    if (ibus->rxBufferIdx && !CharQueueGetSize(&ibus->uart.rxQueue) &&
+        now - ibus->rxLastStamp >= IBUS_TX_FRAME_IDLE_WAIT && IBusCanStart(ibus, 0)) {
+        ibus->rxBufferIdx = 0;
+    }
+#endif
     // Read messages from the IBus and if none are available, attempt to
     // transmit whatever is sitting in the transmit buffer
     if (
@@ -1027,7 +1128,11 @@ void IBusProcess(IBus_t *ibus)
                     pkt[idx] = ibus->rxBuffer[idx];
                 }
                 const char *suffix = 0;
-                if (memcmp(ibus->txBuffer[ibus->txBufferReadbackIdx], pkt, msgLength) == 0) {
+                if (
+#if IBUS_TRANSCEIVER_TLE7259
+                    ibus->txBufferReadbackIdx != ibus->txBufferReadIdx &&
+#endif
+                    memcmp(ibus->txBuffer[ibus->txBufferReadbackIdx], pkt, msgLength) == 0) {
                     suffix = "[SELF]";
                     memset(ibus->txBuffer[ibus->txBufferReadbackIdx], 0, IBUS_MAX_MSG_LENGTH);
                     if (ibus->txBufferReadbackIdx + 1 == IBUS_TX_BUFFER_SIZE) {
@@ -1104,7 +1209,12 @@ void IBusProcess(IBus_t *ibus)
                 ibus->rxBufferIdx = 0;
             }
         }
+#if IBUS_TRANSCEIVER_TLE7259
+        if (!ibus->firstRxSeen) {
+            ibus->firstRxSeen = 1;
+#else
         if (ibus->rxLastStamp == 0) {
+#endif
             EventTriggerCallback(IBUS_EVENT_FIRST_MESSAGE_RECEIVED, 0);
         }
         ibus->rxLastStamp = TimerGetMillis();
@@ -1113,6 +1223,9 @@ void IBusProcess(IBus_t *ibus)
         ibus->txBufferWriteIdx != ibus->txBufferReadIdx &&
         (TimerGetMillis() - ibus->rxLastStamp) >= IBUS_TX_FRAME_IDLE_WAIT
     ) {
+#if IBUS_TRANSCEIVER_TLE7259
+        IBusTransmitWithEcho(ibus);
+#else
         // Flush the transmit buffer out to the bus
         uint8_t txTimeout = IBUS_TX_TIMEOUT_OFF;
         uint32_t beginTxTimestamp = TimerGetMillis();
@@ -1166,6 +1279,7 @@ void IBusProcess(IBus_t *ibus)
                 }
             }
         }
+#endif
     }
 
     // Clear the RX Buffer if it's over the timeout or about to overflow
@@ -1237,11 +1351,15 @@ static void IBusSendCommandInternal(
     }
     // Calculate number of used slots in the ring buffer
     uint8_t usedSlots = 0;
+#if IBUS_TRANSCEIVER_TLE7259
+    usedSlots = (ibus->txBufferWriteIdx + IBUS_TX_BUFFER_SIZE - ibus->txBufferReadbackIdx) % IBUS_TX_BUFFER_SIZE;
+#else
     if (ibus->txBufferWriteIdx >= ibus->txBufferReadIdx) {
         usedSlots = ibus->txBufferWriteIdx - ibus->txBufferReadIdx;
     } else {
         usedSlots = (IBUS_TX_BUFFER_SIZE - ibus->txBufferReadIdx) + ibus->txBufferWriteIdx;
     }
+#endif
     // Check if buffer is full (one slot must remain empty to distinguish full from empty)
     if (usedSlots >= IBUS_TX_BUFFER_SIZE - 1) {
         long long unsigned int ts = (long long unsigned int) TimerGetMillis();
@@ -1272,6 +1390,17 @@ static void IBusSendCommandInternal(
             ibus->txBufferWriteIdx++;
         }
     } else {
+#if IBUS_TRANSCEIVER_TLE7259
+        // Insert ahead of unsent frames, preserving the echo slot and a retry in progress.
+        bufferIdx = (ibus->txBufferReadIdx + (ibus->txCollisionCount != 0)) % IBUS_TX_BUFFER_SIZE;
+        uint8_t slot = ibus->txBufferWriteIdx;
+        while (slot != bufferIdx) {
+            uint8_t prev = (slot + IBUS_TX_BUFFER_SIZE - 1) % IBUS_TX_BUFFER_SIZE;
+            memcpy(ibus->txBuffer[slot], ibus->txBuffer[prev], IBUS_MAX_MSG_LENGTH);
+            slot = prev;
+        }
+        ibus->txBufferWriteIdx = (ibus->txBufferWriteIdx + 1) % IBUS_TX_BUFFER_SIZE;
+#else
         // Priority message, so queue it first
         // Calculate new read index (decrement with wrap-around)
         if (ibus->txBufferReadIdx == 0) {
@@ -1281,6 +1410,7 @@ static void IBusSendCommandInternal(
         }
         ibus->txBufferReadIdx = bufferIdx;
         ibus->txBufferReadbackIdx = bufferIdx;
+#endif
     }
     // Reset the buffer prior to writing into it
     memset(ibus->txBuffer[bufferIdx], 0, IBUS_MAX_MSG_LENGTH);

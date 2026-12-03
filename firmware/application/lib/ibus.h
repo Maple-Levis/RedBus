@@ -672,6 +672,11 @@
 // This is the time we wait before transmitting. Any faster than this, and the
 // MKIII v20 based GT will miss frames
 #define IBUS_TX_FRAME_IDLE_WAIT 8
+#if IBUS_TRANSCEIVER_TLE7259
+#define IBUS_TX_ECHO_POLL_US 50
+#define IBUS_TX_ECHO_TIMEOUT_ITERS 60
+#define IBUS_TX_MAX_COLLISIONS 6
+#endif
 #define IBUS_TX_TIMEOUT_OFF 0
 #define IBUS_TX_TIMEOUT_ON 1
 #define IBUS_TX_TIMEOUT_DATA_SENT 2
@@ -746,6 +751,13 @@ typedef struct IBus_t {
     uint8_t txBufferReadIdx;
     uint8_t txBufferWriteIdx;
     uint8_t txRetries: 2;
+#if IBUS_TRANSCEIVER_TLE7259
+    uint16_t lastRxEventCount;
+    uint8_t txBackoffMs;
+    uint8_t txCollisionCount;
+    uint16_t rxDiscardCount;
+    uint8_t firstRxSeen;
+#endif
     uint32_t rxLastStamp;
     uint32_t txLastStamp;
     int8_t ambientTemperature;

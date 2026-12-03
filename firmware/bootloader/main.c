@@ -28,15 +28,30 @@ int main(void)
     // Set all ports as outputs
     TRISB = 0;
     TRISC = 0;
+#if IBUS_TRANSCEIVER_TLE7259
+    // Preload recessive TXD before enabling outputs. RD0 has no PCB connection.
+    LATD = _LATD_LATD10_MASK;
+    TRISD = _TRISD_TRISD11_MASK | _TRISD_TRISD5_MASK | _TRISD_TRISD10_MASK;
+#else
     TRISD = 0;
+#endif
     TRISE = 0;
     TRISF = 0;
+#if IBUS_TRANSCEIVER_TLE7259
+    // Keep the board-version strap as an input throughout startup.
+    TRISG = _TRISG_TRISG8_MASK;
+#else
     TRISG = 0;
+#endif
 
     // Drive all ports to logic low
     LATB = 0;
     LATC = 0;
+#if IBUS_TRANSCEIVER_TLE7259
+    LATDbits.LATD10 = 1;
+#else
     LATD = 0;
+#endif
     LATE = 0;
     LATF = 0;
     LATG = 0;
@@ -63,7 +78,12 @@ int main(void)
     // The I-Bus UART TX pin should be an input so we don't accidentally
     // keep the bus low and block frames from transmitting
     IBUS_UART_TX_PIN_MODE = 1;
+#if IBUS_TRANSCEIVER_TLE7259
+    IBUS_UART_STATUS_PIN = 0;
+    IBUS_UART_STATUS_MODE = 0;
+#else
     IBUS_UART_STATUS_MODE = 1;
+#endif
     RECOVERY_MODE = 1;
     SYSTEM_UART_RX_PIN_MODE = 1;
     SYS_DTR_MODE = 1;

@@ -1094,6 +1094,9 @@ void CLIProcess()
                     idx++;
                 }
                 // Settings
+#if IBUS_TRANSCEIVER_TLE7259
+                ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS, CONFIG_SETTING_ON);
+#endif
                 // Enable Auto Power Off
                 ConfigSetSetting(CONFIG_SETTING_AUTO_POWEROFF, CONFIG_SETTING_ON);
                 // -10dB Gain for the DAC

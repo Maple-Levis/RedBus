@@ -32,6 +32,9 @@ UART_t UARTInit(
     uart.rxQueue = CharQueueInit();
     uart.moduleIndex = uartModule - 1;
     uart.rxError = 0;
+#if IBUS_TRANSCEIVER_TLE7259
+    uart.rxEventCount = 0;
+#endif
     uart.txPin = txPin;
     // Unlock the reprogrammable pin register
     __builtin_write_OSCCONL(OSCCON & 0xBF);
@@ -56,13 +59,22 @@ UART_t UARTInit(
             break;
     }
     // Set the TX Pin Mode
-    UtilsSetRPORMode(txPin, UART_TX_MODES[uart.moduleIndex]);
+#if IBUS_TRANSCEIVER_TLE7259
+    if (uartModule != IBUS_UART_MODULE)
+#endif
+    {
+        UtilsSetRPORMode(txPin, UART_TX_MODES[uart.moduleIndex]);
+    }
     __builtin_write_OSCCONL(OSCCON & 0x40);
     //Set the BAUD Rate
     uart.registers->uxbrg = baudRate;
     // Disable the TX ISR, since we handle it manually and Enable the RX ISR
     SetUARTTXIE(uart.moduleIndex, 0);
+#if IBUS_TRANSCEIVER_TLE7259
+    SetUARTRXIE(uart.moduleIndex, uartModule != IBUS_UART_MODULE);
+#else
     SetUARTRXIE(uart.moduleIndex, 1);
+#endif
     // Set the ISR Flag to disabled for RX (as it should be when the hardware
     // buffers are empty) and disable the TX ISR Flag
     SetUARTRXIF(uart.moduleIndex, 0);
@@ -80,6 +92,13 @@ UART_t UARTInit(
     }
     // Enable transmit and receive on the module
     uart.registers->uxsta ^= 0b0001010000000000;
+#if IBUS_TRANSCEIVER_TLE7259
+    if (uartModule == IBUS_UART_MODULE) {
+        __builtin_write_OSCCONL(OSCCON & 0xBF);
+        UtilsSetRPORMode(txPin, UART_TX_MODES[uart.moduleIndex]);
+        __builtin_write_OSCCONL(OSCCON & 0x40);
+    }
+#endif
     // Set the Interrupt Priority
     SetUARTRXIP(uart.moduleIndex, rxPriority);
     SetUARTTXIP(uart.moduleIndex, txPriority);
@@ -89,6 +108,11 @@ UART_t UARTInit(
 void UARTAddModuleHandler(UART_t *uart)
 {
     UARTModules[uart->moduleIndex] = uart;
+#if IBUS_TRANSCEIVER_TLE7259
+    if (uart->moduleIndex == IBUS_UART_MODULE - 1) {
+        SetUARTRXIE(uart->moduleIndex, 1);
+    }
+#endif
 }
 
 /**
@@ -164,6 +188,43 @@ static uint8_t UARTRXInterruptHandler(uint8_t moduleIndex)
         SetUARTRXIF(moduleIndex, 0);
         return 0;
     }
+#if IBUS_TRANSCEIVER_TLE7259
+    if (uart->registers->uxsta & 2u) {
+        uart->rxEventCount++;
+        uart->rxError |= UART_ERR_OERR;
+        uart->registers->uxsta &= ~2u;
+    }
+    while (uart->registers->uxsta & 1u) {
+        uint16_t status = uart->registers->uxsta;
+        // Read the physical SFR once, including on a framing/parity error.
+        uint8_t byte;
+        switch (moduleIndex) {
+            case 0: byte = U1RXREG; break;
+            case 1: byte = U2RXREG; break;
+            case 2: byte = U3RXREG; break;
+            default: byte = U4RXREG; break;
+        }
+        uart->rxEventCount++;
+        if (status & 0x0Cu) {
+            uart->rxError |= UART_ERR_GERR;
+            if (status & 4u) uart->rxError |= UART_ERR_FERR;
+            if (status & 8u) uart->rxError |= UART_ERR_PERR;
+        } else if (CharQueueGetSize(&uart->rxQueue) >= CHAR_QUEUE_SIZE - 1) {
+            uart->rxError |= UART_ERR_OERR;
+        } else {
+            CharQueueAdd(&uart->rxQueue, byte);
+        }
+        if (uart->registers->uxsta & 2u) {
+            uart->rxError |= UART_ERR_OERR;
+            uart->registers->uxsta &= ~2u;
+        }
+    }
+    SetUARTRXIF(moduleIndex, 0);
+    // A byte may have arrived between the FIFO empty check and the flag clear.
+    if (uart->registers->uxsta & 1u) {
+        SetUARTRXIF(moduleIndex, 1);
+    }
+#else
     // While there is data in the RX buffer
     while ((uart->registers->uxsta & 0x1) == 1) {
         // No frame or parity errors
@@ -211,6 +272,7 @@ static uint8_t UARTRXInterruptHandler(uint8_t moduleIndex)
         }
     }
     SetUARTRXIF(moduleIndex, 0);
+#endif
     return 0;
 }
 

@@ -44,6 +44,9 @@ uint8_t UpgradeProcess(BT_t *bt, IBus_t *ibus)
             idx++;
         }
         // Settings
+#if IBUS_TRANSCEIVER_TLE7259
+        ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS, CONFIG_SETTING_ON);
+#endif
         // -10dB Gain for the DAC
         ConfigSetSetting(CONFIG_SETTING_DAC_AUDIO_VOL, 0x44);
         PCM51XXSetVolume(0x44);

@@ -160,6 +160,39 @@ void HandlerUIInitiateConnection(void *ctx, unsigned char *deviceId)
     BTCommandDisconnect(context->bt);
 }
 
+static void HandlerRestoreIBus(HandlerContext_t *context)
+{
+    IBus_t *ibus = context->ibus;
+#if IBUS_TRANSCEIVER_TLE7259
+    IBUS_UART_TX_PIN = 1;
+#else
+    IBUS_EN = 1;
+    TimerDelayMicroseconds(2000);
+#endif
+    IBUS_UART_TX_PIN_MODE = 0;
+    IBUS_UART_RX_PIN_MODE = 1;
+    ibus->uart = UARTInit(
+        IBUS_UART_MODULE, IBUS_UART_RX_RPIN, IBUS_UART_TX_RPIN,
+        IBUS_UART_RX_PRIORITY, IBUS_UART_TX_PRIORITY, UART_BAUD_9600, UART_PARITY_EVEN
+    );
+    UARTAddModuleHandler(&ibus->uart);
+#if IBUS_TRANSCEIVER_TLE7259
+    IBUS_EN = 1;
+    TimerDelayMicroseconds(200);
+    ibus->lastRxEventCount = 0;
+    ibus->rxDiscardCount = 0;
+    ibus->txBackoffMs = IBUS_TX_FRAME_IDLE_WAIT;
+    ibus->txCollisionCount = 0;
+    ibus->txRetries = 0;
+    // Destroying UART discarded any older echoes already verified on the wire.
+    ibus->txBufferReadbackIdx = ibus->txBufferReadIdx;
+#endif
+    ibus->rxBufferIdx = 0;
+    ibus->rxLastStamp = TimerGetMillis();
+    context->powerStatus = HANDLER_POWER_ON;
+    context->powerOffTicks = 0;
+}
+
 /**
  * HandlerTimerPoweroff()
  *     Description:
@@ -178,59 +211,28 @@ void HandlerTimerPoweroff(void *ctx)
         if (lastRx >= HANDLER_POWER_TIMEOUT_MILLIS) {
             if (context->powerStatus == HANDLER_POWER_ON) {
                 // Destroy the UART module for IBus
+#if IBUS_TRANSCEIVER_TLE7259
+                if (!U1STAbits.TRMT) {
+                    return;
+                }
+                IBUS_UART_TX_PIN = 1;
+#endif
                 UARTDestroy(IBUS_UART_MODULE);
                 TimerDelayMicroseconds(500);
                 context->powerStatus = HANDLER_POWER_OFF;
                 context->powerOffTicks = 0;
-                // Disable the TH3122
+                // Release the regulator enable after the UART has stopped.
                 IBUS_EN = 0;
             } else {
-                // Hold IBUS_EN low long enough for C21 (2.2uF) to discharge
-                // through R8 (100k) + MPQ4420 EN (~500k) so the 5V regulator
-                // actually shuts down.
+                // Give the regulator time to shut down before the USB-powered fallback.
                 context->powerOffTicks++;
                 if (context->powerOffTicks >= HANDLER_POWER_OFF_HOLD_TICKS) {
                     // Still powered (e.g. USB connected or regulator did not drop):
-                    // Re-enable TH3122 and restore IBus UART so we never deadlock.
-                    IBUS_EN = 1;
-                    TimerDelayMicroseconds(2000);
-                    IBUS_UART_TX_PIN_MODE = 0;
-                    IBUS_UART_RX_PIN_MODE = 1;
-                    context->ibus->uart = UARTInit(
-                        IBUS_UART_MODULE,
-                        IBUS_UART_RX_RPIN,
-                        IBUS_UART_TX_RPIN,
-                        IBUS_UART_RX_PRIORITY,
-                        IBUS_UART_TX_PRIORITY,
-                        UART_BAUD_9600,
-                        UART_PARITY_EVEN
-                    );
-                    UARTAddModuleHandler(&context->ibus->uart);
-                    context->ibus->rxBufferIdx = 0;
-                    context->ibus->rxLastStamp = TimerGetMillis();
-                    context->powerStatus = HANDLER_POWER_ON;
-                    context->powerOffTicks = 0;
+                    HandlerRestoreIBus(context);
                 }
             }
         }
     } else if (context->powerStatus == HANDLER_POWER_OFF) {
-        IBUS_EN = 1;
-        TimerDelayMicroseconds(2000);
-        IBUS_UART_TX_PIN_MODE = 0;
-        IBUS_UART_RX_PIN_MODE = 1;
-        context->ibus->uart = UARTInit(
-            IBUS_UART_MODULE,
-            IBUS_UART_RX_RPIN,
-            IBUS_UART_TX_RPIN,
-            IBUS_UART_RX_PRIORITY,
-            IBUS_UART_TX_PRIORITY,
-            UART_BAUD_9600,
-            UART_PARITY_EVEN
-        );
-        UARTAddModuleHandler(&context->ibus->uart);
-        context->ibus->rxBufferIdx = 0;
-        context->ibus->rxLastStamp = TimerGetMillis();
-        context->powerStatus = HANDLER_POWER_ON;
-        context->powerOffTicks = 0;
+        HandlerRestoreIBus(context);
     }
 }
