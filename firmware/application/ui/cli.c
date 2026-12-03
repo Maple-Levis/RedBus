@@ -1128,6 +1128,10 @@ void CLIProcess()
                     } else if (UtilsStricmp(msgBuf[2], "M3") == 0) {
                         IBusCommandSMRecallMemory(cli.ibus, IBUS_SM_MEMORY_POS_3);
                         CLIWrite("Sent SM0 Recall Memory 3 (3F 06 72 0C 02 04 00)\r\n");
+                    } else if (UtilsStricmp(msgBuf[2], "PROBE") == 0) {
+                        IBusCommandDIAGetIdentity(cli.ibus, IBUS_DEVICE_SM0);
+                        IBusCommandGetModuleStatus(cli.ibus, IBUS_DEVICE_IKE, IBUS_DEVICE_SM0);
+                        CLIWrite("Sent SM0 (0x72) DIA Ident + Status Probe\r\n");
                     } else {
                         cmdSuccess = 0;
                     }

@@ -46,12 +46,16 @@
 #define HANDLER_ZKE_LOCK_STATE_OFF 0
 #define HANDLER_ZKE_LOCK_STATE_LOCKING 1
 #define HANDLER_ZKE_MIRROR_STEP_IDLE 0
-#define HANDLER_ZKE_MIRROR_STEP_FOLD_BT 1
-#define HANDLER_ZKE_MIRROR_STEP_UNFOLD_BT 2
+#define HANDLER_ZKE_MIRROR_STEP_WAIT_FOLD 1
+#define HANDLER_ZKE_MIRROR_STEP_FOLD_BT 2
+#define HANDLER_ZKE_MIRROR_STEP_WAIT_UNFOLD 3
+#define HANDLER_ZKE_MIRROR_STEP_UNFOLD_BT 4
 #define HANDLER_ZKE_MIRROR_ACTION_NONE 0
 #define HANDLER_ZKE_MIRROR_ACTION_FOLD 1
 #define HANDLER_ZKE_MIRROR_ACTION_UNFOLD 2
 #define HANDLER_INT_MIRROR_STEP 350
+#define HANDLER_MIRROR_DELAY_MS 1500
+#define HANDLER_MIRROR_COLD_UNLOCK_DELAY_MS 500
 #define HANDLER_MIRROR_DEBOUNCE_MS 2000
 #define HANDLER_REMOTE_KEY_HOLD_MS 1000
 #define HANDLER_INT_SEAT_COMFORT 1000
@@ -129,7 +133,7 @@ typedef struct HandlerBodyModuleStatus_t {
     uint8_t doorsLocked: 1;
     uint8_t unlockState: 1;
     uint8_t lockState: 1;
-    uint8_t mirrorStep: 2;
+    uint8_t mirrorStep: 3;
     uint8_t mirrorsFolded: 1;
     uint8_t lastMirrorAction: 2;
     uint8_t lastRemoteKeyAction: 4;
