@@ -2460,28 +2460,6 @@ void IBusCommandGMMirrorControl(IBus_t *ibus, uint8_t subModule, uint8_t action)
 }
 
 /**
- * IBusCommandSMRecallMemory()
- *     Description:
- *        Broadcast E38/E39/E52/E53 GM3 seat/mirror memory button event
- *        (00 04 BF 78 [pos] [XOR]): M1=0x01, M2=0x02, M3=0x04, Release=0x00
- *     Params:
- *         IBus_t *ibus - The pointer to the IBus_t object
- *         uint8_t position - IBUS_SM_MEMORY_POS_1 / POS_2 / POS_3 / RELEASE
- *     Returns:
- *         void
- */
-void IBusCommandSMRecallMemory(IBus_t *ibus, uint8_t position)
-{
-    if (ibus->vehicleType == IBUS_VEHICLE_TYPE_E38_E39_E52_E53) {
-        uint8_t msg[] = {
-            IBUS_CMD_GM_SEAT_MEMORY,
-            position
-        };
-        IBusSendCommand(ibus, IBUS_DEVICE_GM, IBUS_DEVICE_GLO, msg, sizeof(msg));
-    }
-}
-
-/**
  * IBusCommandGTBMBTControl()
  *     Description:
  *        Issue a diagnostic message to set the monitor status

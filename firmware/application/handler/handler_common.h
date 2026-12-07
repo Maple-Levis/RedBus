@@ -58,10 +58,6 @@
 #define HANDLER_MIRROR_COLD_UNLOCK_DELAY_MS 500
 #define HANDLER_MIRROR_DEBOUNCE_MS 2000
 #define HANDLER_REMOTE_KEY_HOLD_MS 1000
-#define HANDLER_INT_SEAT_COMFORT 1000
-#define HANDLER_SEAT_RETURN_DELAY_S 10
-#define HANDLER_SEAT_HOLD_RELEASE_S 7
-#define HANDLER_SEAT_DEBOUNCE_MS 1500
 #define HANDLER_INT_BC127_STATE 1000
 #define HANDLER_INT_CDC_ANOUNCE 1000
 #define HANDLER_INT_CDC_STATUS 500
@@ -138,10 +134,6 @@ typedef struct HandlerBodyModuleStatus_t {
     uint8_t mirrorsFolded: 1;
     uint8_t lastMirrorAction: 2;
     uint8_t lastRemoteKeyAction: 4;
-    uint8_t driverDoorOpen: 1;
-    uint8_t seatExitArmed: 1;
-    uint8_t seatUnlockPending: 1;
-    uint8_t seatDelayM3: 1;
 } HandlerBodyModuleStatus_t;
 
 /**
@@ -196,10 +188,6 @@ typedef struct HandlerContext_t {
     uint8_t avrcpRegisterStatusNotifierTimerId;
     uint8_t bm83PowerStateTimerId;
     uint8_t mirrorStepTimerId;
-    uint8_t seatTimerId;
-    uint8_t seatReturnTicks;
-    uint8_t seatHoldReleaseTicks;
-    uint8_t seatLastPos;
     uint16_t vehicleSpeed;
     uint32_t cdChangerLastPoll;
     uint32_t cdChangerLastStatus;
@@ -209,7 +197,6 @@ typedef struct HandlerContext_t {
     uint32_t radLastMessage;
     uint32_t mirrorLastAction;
     uint32_t gmLastRemoteKeyTime;
-    uint32_t seatLastAction;
 } HandlerContext_t;
 
 uint8_t HandlerGetTelMode(HandlerContext_t *);

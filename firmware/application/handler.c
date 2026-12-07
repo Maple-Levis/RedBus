@@ -57,24 +57,12 @@ void HandlerInit(BT_t *bt, IBus_t *ibus)
     ) {
         Context.gmState.mirrorsFolded = 1;
     }
-#ifdef ENABLE_COMFORT_SEAT
-    if (
-        ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON &&
-        ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT_STATE) == CONFIG_SETTING_ON
-    ) {
-        Context.gmState.seatUnlockPending = 1;
-    }
-#endif
     memset(&Context.lmState, 0, sizeof(HandlerLightControlStatus_t));
     Context.powerStatus = HANDLER_POWER_ON;
     Context.powerOffTicks = 0;
-    Context.seatReturnTicks = 0;
-    Context.seatHoldReleaseTicks = 0;
-    Context.seatLastPos = 0;
     Context.vehicleSpeed = 0;
     Context.mirrorLastAction = 0;
     Context.gmLastRemoteKeyTime = 0;
-    Context.seatLastAction = 0;
     Context.scanIntervals = 0;
     Context.lmLastIOStatus = 0;
     Context.cdChangerLastPoll = now;
