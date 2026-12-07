@@ -1330,14 +1330,6 @@ static void BMBTMenuSettingsComfort(BMBTContext_t *context)
             0
         );
     }
-#ifdef ENABLE_COMFORT_SEAT
-    BMBTGTWriteIndex(
-        context,
-        BMBT_MENU_IDX_SETTINGS_COMFORT_NEXT,
-        LocaleGetText(LOCALE_STRING_NEXT_PAGE),
-        0
-    );
-#else
     if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON) {
         BMBTGTWriteIndex(
             context,
@@ -1353,57 +1345,10 @@ static void BMBTMenuSettingsComfort(BMBTContext_t *context)
             0
         );
     }
-#endif
     BMBTGTWriteIndex(context, BMBT_MENU_IDX_BACK, LocaleGetText(LOCALE_STRING_BACK), 0);
     BMBTGTBufferFlush(context);
     context->menu = BMBT_MENU_SETTINGS_COMFORT;
 }
-
-#ifdef ENABLE_COMFORT_SEAT
-static void BMBTMenuSettingsComfort2(BMBTContext_t *context)
-{
-    BMBTGTWriteTitleIndex(context, LocaleGetText(LOCALE_STRING_SETTINGS_COMFORT));
-    if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON) {
-        BMBTGTWriteIndex(
-            context,
-            BMBT_MENU_IDX_SETTINGS_COMFORT2_MIRRORS,
-            LocaleGetText(LOCALE_STRING_MIRRORS_ON),
-            0
-        );
-    } else {
-        BMBTGTWriteIndex(
-            context,
-            BMBT_MENU_IDX_SETTINGS_COMFORT2_MIRRORS,
-            LocaleGetText(LOCALE_STRING_MIRRORS_OFF),
-            0
-        );
-    }
-    if (ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON) {
-        BMBTGTWriteIndex(
-            context,
-            BMBT_MENU_IDX_SETTINGS_COMFORT2_SEAT,
-            LocaleGetText(LOCALE_STRING_SEAT_ON),
-            4
-        );
-    } else {
-        BMBTGTWriteIndex(
-            context,
-            BMBT_MENU_IDX_SETTINGS_COMFORT2_SEAT,
-            LocaleGetText(LOCALE_STRING_SEAT_OFF),
-            4
-        );
-    }
-    BMBTGTWriteIndex(
-        context,
-        BMBT_MENU_IDX_SETTINGS_COMFORT2_PREV,
-        LocaleGetText(LOCALE_STRING_PREV_PAGE),
-        0
-    );
-    BMBTGTWriteIndex(context, BMBT_MENU_IDX_BACK, LocaleGetText(LOCALE_STRING_BACK), 0);
-    BMBTGTBufferFlush(context);
-    context->menu = BMBT_MENU_SETTINGS_COMFORT_2;
-}
-#endif
 
 static void BMBTMenuSettingsCalling(BMBTContext_t *context)
 {
@@ -2044,10 +1989,6 @@ static void BMBTSettingsUpdateComfort(BMBTContext_t *context, uint8_t selectedId
             BMBTGTWriteIndex(context, selectedIdx, LocaleGetText(LOCALE_STRING_HOME_LIGHTS_OFF), 0);
         }
         ConfigSetSetting(CONFIG_SETTING_COMFORT_HOME_LIGHTS, homeLights);
-#ifdef ENABLE_COMFORT_SEAT
-    } else if (selectedIdx == BMBT_MENU_IDX_SETTINGS_COMFORT_NEXT) {
-        BMBTMenuSettingsComfort2(context);
-#else
     } else if (selectedIdx == BMBT_MENU_IDX_SETTINGS_COMFORT_MIRRORS) {
         if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON) {
             ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS, CONFIG_SETTING_OFF);
@@ -2057,54 +1998,13 @@ static void BMBTSettingsUpdateComfort(BMBTContext_t *context, uint8_t selectedId
             ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS, CONFIG_SETTING_ON);
             BMBTGTWriteIndex(context, selectedIdx, LocaleGetText(LOCALE_STRING_MIRRORS_ON), 0);
         }
-#endif
     } else if (selectedIdx == BMBT_MENU_IDX_BACK) {
         BMBTMenuSettings(context);
     }
-    if (
-        selectedIdx != BMBT_MENU_IDX_BACK
-#ifdef ENABLE_COMFORT_SEAT
-        && selectedIdx != BMBT_MENU_IDX_SETTINGS_COMFORT_NEXT
-#endif
-    ) {
+    if (selectedIdx != BMBT_MENU_IDX_BACK) {
         BMBTGTBufferFlush(context);
     }
 }
-
-#ifdef ENABLE_COMFORT_SEAT
-static void BMBTSettingsUpdateComfort2(BMBTContext_t *context, uint8_t selectedIdx)
-{
-    if (selectedIdx == BMBT_MENU_IDX_SETTINGS_COMFORT2_MIRRORS) {
-        if (ConfigGetSetting(CONFIG_SETTING_COMFORT_MIRRORS) == CONFIG_SETTING_ON) {
-            ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS, CONFIG_SETTING_OFF);
-            ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS_STATE, CONFIG_SETTING_OFF);
-            BMBTGTWriteIndex(context, selectedIdx, LocaleGetText(LOCALE_STRING_MIRRORS_OFF), 0);
-        } else {
-            ConfigSetSetting(CONFIG_SETTING_COMFORT_MIRRORS, CONFIG_SETTING_ON);
-            BMBTGTWriteIndex(context, selectedIdx, LocaleGetText(LOCALE_STRING_MIRRORS_ON), 0);
-        }
-    } else if (selectedIdx == BMBT_MENU_IDX_SETTINGS_COMFORT2_SEAT) {
-        if (ConfigGetSetting(CONFIG_SETTING_COMFORT_SEAT) == CONFIG_SETTING_ON) {
-            ConfigSetSetting(CONFIG_SETTING_COMFORT_SEAT, CONFIG_SETTING_OFF);
-            ConfigSetSetting(CONFIG_SETTING_COMFORT_SEAT_STATE, CONFIG_SETTING_OFF);
-            BMBTGTWriteIndex(context, selectedIdx, LocaleGetText(LOCALE_STRING_SEAT_OFF), 0);
-        } else {
-            ConfigSetSetting(CONFIG_SETTING_COMFORT_SEAT, CONFIG_SETTING_ON);
-            BMBTGTWriteIndex(context, selectedIdx, LocaleGetText(LOCALE_STRING_SEAT_ON), 0);
-        }
-    } else if (selectedIdx == BMBT_MENU_IDX_SETTINGS_COMFORT2_PREV) {
-        BMBTMenuSettingsComfort(context);
-    } else if (selectedIdx == BMBT_MENU_IDX_BACK) {
-        BMBTMenuSettings(context);
-    }
-    if (
-        selectedIdx != BMBT_MENU_IDX_BACK &&
-        selectedIdx != BMBT_MENU_IDX_SETTINGS_COMFORT2_PREV
-    ) {
-        BMBTGTBufferFlush(context);
-    }
-}
-#endif
 
 static void BMBTSettingsUpdateCalling(BMBTContext_t *context, uint8_t selectedIdx)
 {
@@ -3641,10 +3541,6 @@ void BMBTIBusMenuSelect(void *ctx, uint8_t *pkt)
             BMBTSettingsUpdateAudio(context, selectedIdx);
         } else if (context->menu == BMBT_MENU_SETTINGS_COMFORT) {
             BMBTSettingsUpdateComfort(context, selectedIdx);
-#ifdef ENABLE_COMFORT_SEAT
-        } else if (context->menu == BMBT_MENU_SETTINGS_COMFORT_2) {
-            BMBTSettingsUpdateComfort2(context, selectedIdx);
-#endif
         } else if (context->menu == BMBT_MENU_SETTINGS_CALLING) {
             BMBTSettingsUpdateCalling(context, selectedIdx);
         } else if (context->menu == BMBT_MENU_SETTINGS_NAV) {
@@ -4137,11 +4033,6 @@ void BMBTTimerMenuWrite(void *ctx)
                     case BMBT_MENU_SETTINGS_COMFORT:
                         BMBTMenuSettingsComfort(context);
                         break;
-#ifdef ENABLE_COMFORT_SEAT
-                    case BMBT_MENU_SETTINGS_COMFORT_2:
-                        BMBTMenuSettingsComfort2(context);
-                        break;
-#endif
                     case BMBT_MENU_SETTINGS_CALLING:
                         BMBTMenuSettingsCalling(context);
                         break;

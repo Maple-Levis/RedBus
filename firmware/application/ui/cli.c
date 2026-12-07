@@ -875,17 +875,6 @@ void CLIProcess()
                         } else {
                             cmdSuccess = 0;
                         }
-#ifdef ENABLE_COMFORT_SEAT
-                    } else if (UtilsStricmp(msgBuf[2], "SEAT") == 0) {
-                        if (UtilsStricmp(msgBuf[3], "ON") == 0) {
-                            ConfigSetSetting(CONFIG_SETTING_COMFORT_SEAT, CONFIG_SETTING_ON);
-                        } else if (UtilsStricmp(msgBuf[3], "OFF") == 0) {
-                            ConfigSetSetting(CONFIG_SETTING_COMFORT_SEAT, CONFIG_SETTING_OFF);
-                            ConfigSetSetting(CONFIG_SETTING_COMFORT_SEAT_STATE, CONFIG_SETTING_OFF);
-                        } else {
-                            cmdSuccess = 0;
-                        }
-#endif
                     } else {
                         cmdSuccess = 0;
                     }
@@ -1117,28 +1106,6 @@ void CLIProcess()
                     } else {
                         cmdSuccess = 0;
                     }
-#ifdef ENABLE_COMFORT_SEAT
-                } else if (delimCount >= 3 && UtilsStricmp(msgBuf[1], "SEAT") == 0) {
-                    if (UtilsStricmp(msgBuf[2], "M1") == 0) {
-                        IBusCommandSMRecallMemory(cli.ibus, IBUS_SM_MEMORY_POS_1);
-                        CLIWrite("Sent GM3 Seat Memory 1 (00 04 BF 78 01)\r\n");
-                    } else if (UtilsStricmp(msgBuf[2], "M2") == 0) {
-                        IBusCommandSMRecallMemory(cli.ibus, IBUS_SM_MEMORY_POS_2);
-                        CLIWrite("Sent GM3 Seat Memory 2 (00 04 BF 78 02)\r\n");
-                    } else if (UtilsStricmp(msgBuf[2], "M3") == 0) {
-                        IBusCommandSMRecallMemory(cli.ibus, IBUS_SM_MEMORY_POS_3);
-                        CLIWrite("Sent GM3 Seat Memory 3 (00 04 BF 78 04)\r\n");
-                    } else if (UtilsStricmp(msgBuf[2], "STOP") == 0) {
-                        IBusCommandSMRecallMemory(cli.ibus, IBUS_SM_MEMORY_RELEASE);
-                        CLIWrite("Sent GM3 Seat Memory Release (00 04 BF 78 00)\r\n");
-                    } else if (UtilsStricmp(msgBuf[2], "PROBE") == 0) {
-                        IBusCommandDIAGetIdentity(cli.ibus, IBUS_DEVICE_SM0);
-                        IBusCommandGetModuleStatus(cli.ibus, IBUS_DEVICE_IKE, IBUS_DEVICE_SM0);
-                        CLIWrite("Sent SM0 (0x72) DIA Ident + Status Probe\r\n");
-                    } else {
-                        cmdSuccess = 0;
-                    }
-#endif
                 } else {
                     uint8_t buffer = 0x00;
                     I2CRead(0x4C, 0x76, &buffer);
@@ -1198,13 +1165,7 @@ void CLIProcess()
                 CLIWrite("    SET COMFORT LOCK x - Lock the car at the given KM/h. 10, 20 or OFF\r\n");
                 CLIWrite("    SET COMFORT UNLOCK x - Unlock the car at the given ignition position. POS0, POS1 or OFF\r\n");
                 CLIWrite("    SET COMFORT MIRRORS ON/OFF - Auto fold/unfold E39 mirrors on remote lock/unlock\r\n");
-#ifdef ENABLE_COMFORT_SEAT
-                CLIWrite("    SET COMFORT SEAT ON/OFF - E39 Easy Seat Entry/Exit (M3/M1)\r\n");
-#endif
                 CLIWrite("    TEST MIRROR FOLD/UNFOLD - Test ZKE3 power-folding mirrors\r\n");
-#ifdef ENABLE_COMFORT_SEAT
-                CLIWrite("    TEST SEAT M1/M2/M3 - Test SM0 seat memory recall\r\n");
-#endif
                 CLIWrite("    SET DAC GAIN xx - Set the PCM5122 gain from 0x00 - 0xCF (higher is lower)\r\n");
                 CLIWrite("    SET DSP INPUT ANALOG/DIGITAL/DEFAULT - Set the CD Changer DSP input\r\n");
                 CLIWrite("    SET IGN ON/OFF/ALWAYSON - Send the ignition status message or configure the BlueBus to assume the ignition is always on\r\n");

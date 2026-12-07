@@ -156,11 +156,6 @@
 #define IBUS_CMD_ZKE3_SUBMODULE_PM_BT 0x02
 #define IBUS_CMD_ZKE3_JOB_MIRROR_UNFOLD 0x30
 #define IBUS_CMD_ZKE3_JOB_MIRROR_FOLD 0x31
-#define IBUS_CMD_GM_SEAT_MEMORY 0x78
-#define IBUS_SM_MEMORY_RELEASE 0x00
-#define IBUS_SM_MEMORY_POS_1 0x01
-#define IBUS_SM_MEMORY_POS_2 0x02
-#define IBUS_SM_MEMORY_POS_3 0x04
 #define IBUS_CMD_ZKE3_GM1_JOB_CENTRAL_LOCK 0x0B
 #define IBUS_CMD_ZKE3_GM5_JOB_CENTRAL_LOCK 0x14
 #define IBUS_CMD_ZKE3_GM5_JOB_LOCK_HIGH 0x40
@@ -816,7 +811,6 @@ void IBusCommandGMDoorLockAll(IBus_t *);
 void IBusCommandGMDoorLockDriver(IBus_t *);
 void IBusCommandGMGetDoorsFlapsStatus(IBus_t *);
 void IBusCommandGMMirrorControl(IBus_t *, uint8_t, uint8_t);
-void IBusCommandSMRecallMemory(IBus_t *, uint8_t);
 void IBusCommandGTBMBTControl(IBus_t *, uint8_t);
 void IBusCommandGTUpdate(IBus_t *, uint8_t);
 void IBusCommandGTWriteBusinessNavTitle(IBus_t *, char *);

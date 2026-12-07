@@ -105,10 +105,6 @@ static char *LOCALE_LANG_ENGLISH[] = {
     "Home Lts.: Both",
     "Mirrors: Off",
     "Mirrors: On",
-    "Seat M1/3: Off",
-    "Seat M1/3: On",
-    "Next Page >",
-    "< Prev Page",
 };
 
 static char *LOCALE_LANG_FRENCH[] = {
@@ -625,10 +621,6 @@ static char LOCALE_LANG_RUSSIAN[][24] = {
     "Home Lts.: Both",
     "Mirrors: Off",
     "Mirrors: On",
-    "Seat M1/3: Off",
-    "Seat M1/3: On",
-    "Next Page >",
-    "< Prev Page",
 };
 
 static char *LOCALE_LANG_GERMAN[] = {

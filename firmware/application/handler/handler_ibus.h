@@ -45,9 +45,6 @@ void HandlerTimerIBusLCMIOStatus(void *);
 void HandlerTimerIBusIdent(void *);
 void HandlerTimerIBusLightingState(void *);
 void HandlerTimerIBusMirrorStep(void *);
-#ifdef ENABLE_COMFORT_SEAT
-void HandlerTimerIBusSeatComfort(void *);
-#endif
 void HandlerTimerIBusPDCDistance(void *);
 void HandlerTimerIBusPings(void *);
 #endif /* HANDLER_IBUS_H */
